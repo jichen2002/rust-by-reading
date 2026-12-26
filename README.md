@@ -23,6 +23,7 @@
 |---|---|---|---|
 | [09 · lru-cache](projects/09-lru-cache/) | 小容量 LRU 缓存 | [导读](projects/09-lru-cache/GUIDE.md) · [源码](projects/09-lru-cache/src/) | [泛型约束](projects/09-lru-cache/GUIDE.md#bounds) · [Borrow 与 ?Sized](projects/09-lru-cache/GUIDE.md#borrow) · [字段借用](projects/09-lru-cache/GUIDE.md#fields) |
 | [10 · treefs](projects/10-treefs/) | 内存文件系统 | [导读](projects/10-treefs/GUIDE.md) · [源码](projects/10-treefs/src/) | [Rc 与 Weak](projects/10-treefs/GUIDE.md#owners) · [RefCell](projects/10-treefs/GUIDE.md#borrow) · [作用域](projects/10-treefs/GUIDE.md#walk) |
+| [11 · iterkit](projects/11-iterkit/) | 实现惰性迭代器适配器 | [导读](projects/11-iterkit/GUIDE.md) · [源码](projects/11-iterkit/src/) | [关联类型](projects/11-iterkit/GUIDE.md#item) · [自定义 next](projects/11-iterkit/GUIDE.md#next) · [惰性消费](projects/11-iterkit/GUIDE.md#lazy) |
 
 ## 从一个问题开始
 

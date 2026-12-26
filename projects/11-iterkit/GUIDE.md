@@ -1,0 +1,72 @@
+## 为什么调用一次 next 要读两行？
+
+从仓库根目录运行 `cargo run -q -p iterkit -- projects/11-iterkit/fixtures/bad.txt 1`。文件前三行是 `100`、`160`、`invalid`，程序只写出 `60 ok`，正常退出。关键在最后的 `1`。它限制的是输出区间数，输入需要几条要问中间的适配器。
+
+<a id="item"></a>
+
+### 1. 上游和下游各有自己的 Item
+
+从 `main.rs` 的 `samples(BufReader::new(File::open(path)?))` 开始。打开文件是立即执行的，`samples` 返回时只组装好一条读取管线。`impl BufRead` 表示接收某个支持缓冲读取的具体类型，`-> impl Iterator<Item = io::Result<u64>>` 隐藏内部适配器的具体类型，同时公开它每次能交付什么。
+
+| 位置 | 每次成功索取一项时拿到的值 | 这一层保存什么 |
+|---|---|---|
+| `reader.lines()` | `io::Result<String>` | 拥有读取器，读取和 UTF-8 解码都可能失败 |
+| `.enumerate()` | `(usize, io::Result<String>)` | 当前序号，从 0 开始 |
+| `.map(…)` | `io::Result<u64>` | 转换闭包，把序号加一写进错误消息 |
+| `Deltas::new(source)` | `io::Result<Delta>` | 上游、上一个读数和结束标记 |
+| `.take(limit)` | `io::Result<Delta>` | 剩余可请求的项数 |
+
+`Deltas<I>` 的 `I` 是泛型参数。构造时传进哪一种上游，`I` 就是哪种具体类型。真实入口传入 `samples` 返回的迭代器，测试也可以给一个数组调用 `into_iter()`。结构体只是保存这些值，构造时还无须知道从哪里取下一项。
+
+到了 `impl<I> Iterator for Deltas<I>` 才提出 `where I: Iterator<Item = io::Result<u64>>`。`Item = …` 约束**上游**迭代器已经定义的关联类型，保证读到的一定是整数或 IO 错误。本层实现中写的 `type Item = io::Result<Delta>;` 则定义**下游**得到的元素类型。固定 `I` 以后，这个 `Deltas<I>` 实现只有一个 `Item`，使用者无法在每次调用时任选一种元素类型。
+
+下面用标准库的数组迭代器说明 `I::Item` 怎样由输入决定。同一个函数既可接收拥有整数的迭代器，也可接收借出整数的迭代器。
+
+```rust
+fn first<I: Iterator>(mut source: I) -> Option<I::Item> {
+    source.next()
+}
+
+let bytes = [100_u64, 160];
+let borrowed: Option<&u64> = first(bytes.iter());
+let owned: Option<u64> = first(bytes.into_iter());
+assert_eq!(borrowed.copied(), owned);
+```
+
+`next(&mut self)` 要修改迭代器内部的进度，因此这里要写 `mut source`。`I::Item` 属于参数类型 `I`，在 `Deltas` 的实现里 `Self::Item` 属于 `Deltas<I>` 自己。两者不必相同。
+
+<a id="next"></a>
+
+### 2. 一次 next 可以从上游取几项？
+
+`Deltas::next` 的返回类型展开成 `Option<io::Result<Delta>>`。先看最外层。`None` 意味着没有下一个区间。`Some` 表示有一项可交付，里面的 `Ok` 或 `Err` 再表示能否计算该区间。把坏行变成 `None` 会让调用者误以为日志正常结束。
+
+用 `bytes.txt` 依次调用这个方法。`previous.replace(current)` 把 `Some(current)` 存回字段，同时交出旧的 `Option<u64>`。`let Some(last) = … else { continue; };` 只有在第一次写入基准时进入 `else`，继续的仍是本次 `next` 内部的循环。
+
+| 外层调用 | 从上游取到 | 调用后 previous | 交给调用者 |
+|---|---|---|---|
+| 第 1 次 | 100、160 | `Some(160)` | 160 减 100，得到 60 |
+| 第 2 次 | 160 | `Some(160)` | 两数相等，得到 0 |
+| 第 3 次 | 12 | `Some(12)` | 小于旧读数，标记重置并交出 12 |
+| 第 4 次 | 37 | `Some(37)` | 从新基准 12 计算，得到 25 |
+| 第 5 次 | 文件结束 | `Some(37)` | 设置 `done`，返回 `None` |
+
+若读到坏行，先把 `done` 改成 `true`，再交出一次 `Some(Err(error))`。即使调用者忽略错误继续取，也只能得到 `None`。这样不会在相隔一条坏记录的两个样本之间捏造一个区间。
+
+`Iterator` 接口允许某些实现返回 `None` 后又给出新值。`FusedIterator` 是更强的承诺，第一次结束后永远结束。`Deltas` 的 `done` 使这个承诺成立，不依赖上游自己的行为，因此标记 trait 的实现体为空。
+
+<a id="lazy"></a>
+
+### 3. 为何有坏行也能成功？
+
+`for item in Deltas::new(source).take(limit)` 把适配器交给循环。每轮 `for` 调用 `next` 并匹配外层 `Option`，所以循环体里的 `item` 只剩下 `io::Result<Delta>`。`let delta = item?;` 在失败时从 `main` 提前返回。
+
+对 `bad.txt` 只取一项时，第一次请求消耗两行，`take(1)` 的剩余额度变成 0。此后即使 `for` 再问一次，`take` 也直接回答 `None`。放开上限，下一次请求才会触发 `invalid` 的解析错误。缓冲读取器可能已经把后面的字节读进内存，**解析过几行**和底层做过几次系统调用是两个问题。
+
+测试中的 `inspect` 在上游交出元素时执行观察闭包，`Cell<usize>` 让闭包能通过共享引用更新计数，测试也能在迭代器仍然活着的时候读取计数。它只在当前线程中使用。构造后、第一次取值后、第二次取值后的计数分别是 0、2、3。
+
+对 n 条合法采样，完整遍历产生至多 n−1 个区间。增量适配器只保留一个旧值和结束标记，输入侧还要容纳读缓冲和当前行。若要求整份文件都有效才能展示一条结果，可以先验证全部记录，代价是无法在读完之前交付第一个区间。
+
+### 核对依据
+
+[关联类型](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types) · [Iterator::next](https://doc.rust-lang.org/std/iter/trait.Iterator.html#tymethod.next) · [Iterator::take](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.take) · [Option::replace](https://doc.rust-lang.org/std/option/enum.Option.html#method.replace) · [FusedIterator](https://doc.rust-lang.org/std/iter/trait.FusedIterator.html) · [Cell](https://doc.rust-lang.org/std/cell/struct.Cell.html)

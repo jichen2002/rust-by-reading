@@ -11,6 +11,7 @@ members = [
     "projects/08-kvserve",
     "projects/09-lru-cache",
     "projects/10-treefs",
+    "projects/11-iterkit",
 ]
 resolver = "3"
 
