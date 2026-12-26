@@ -5,7 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# 自定义宏必须在独立的 proc-macro crate 编译，主库再向调用方重新导出。
+# 这两个过程宏在独立的 proc-macro crate 中编译，主库再向调用方重新导出。
 mini-tracing-macros = { path = "macros" }
 # 运行样例只需要单线程运行时、任务与入口属性宏。测试借助 sync 的屏障安排交错。
 tokio = { version = "1", features = ["rt", "macros", "sync"] }

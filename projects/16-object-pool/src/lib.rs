@@ -46,8 +46,20 @@ impl<T> Pool<T> {
     }
 }
 
-/// 独占一个对象，并借用归还它的池。外部只能借用对象，不能取走内部的 Option。
+/// 独占一个对象，并借用归还它的池。调用者可以借用或替换 T，不能直接取走私有的 Option。
 /// 正常离开作用域会归还。刻意使用 mem::forget 跳过析构会永久损失这一个槽位。
+///
+/// 换入一个新值后，归还的也是新值。这里用空操作作为重置函数，方便观察。
+///
+/// ```
+/// use object_pool::Pool;
+/// let pool = Pool::new(vec![String::from("原件")], |_| {});
+/// let mut guard = pool.checkout().unwrap();
+/// let old = std::mem::replace(&mut *guard, String::from("替换件"));
+/// assert_eq!(old, "原件");
+/// drop(guard);
+/// assert_eq!(pool.checkout().unwrap().as_str(), "替换件");
+/// ```
 pub struct Guard<'pool, T> {
     pool: &'pool Pool<T>,
     value: Option<T>,

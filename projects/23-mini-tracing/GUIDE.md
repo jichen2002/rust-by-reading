@@ -68,6 +68,19 @@ async move {
 
 `Pending` 返回时已经恢复槽位，所以此后取消并丢弃 Future 也不会遗留它的上下文。若轮询发生 panic 并展开调用栈，守卫同样会析构。进程直接中止时没有这项保证。这个简化实现只在轮询期间安装跨度，内部 Future 的析构函数没有额外的进入逻辑。
 
+<a id="migration"></a>
+
+#### 如果下一次轮询换了一条线程呢？
+
+看 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/src/lib.rs) 的 `span_follows_the_future_between_threads`。为了让迁移一定发生，测试手动安排两轮 `poll`，第一轮结束后才把同一个任务交给新线程。`poll_fn` 把闭包封装成 Future，闭包捕获的 `first` 记录是否已经让出过一次。
+
+| 线程 | 调用前的槽位 | 闭包读到的路径 | 本轮结果 | 返回后的槽位 |
+|---|---|---|---|---|
+| A | `worker-a` | `request` | `Pending` | `worker-a` |
+| B | `worker-b` | `request` | `Ready(())` | `worker-b` |
+
+能跨线程转交的是满足 `Send` 的任务。`move` 闭包带走了 `task`，包括保存请求身份的 `Span` 和指向状态机的 `Pin<Box<…>>`。被固定的状态机仍在同一个堆地址。每轮临时创建的恢复守卫已经在原线程析构。对照 [21 的工作窃取](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/GUIDE.md#steal)，这里把执行器可能做的线程切换固定下来，便于逐步观察。
+
 <a id="propagation"></a>
 
 ### 3　为什么提交子任务时要再绑定一次

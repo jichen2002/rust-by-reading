@@ -112,6 +112,41 @@ mod tests {
     use std::task::Waker;
 
     #[test]
+    fn span_follows_the_future_between_threads() {
+        // poll_fn 把可重复调用的闭包变成 Future。让同一个任务恰好跨过一次 Pending。
+        let mut first = true;
+        let mut task = std::future::poll_fn(move |cx| {
+            assert_eq!(Span::current().unwrap().path(), "request");
+            if first {
+                first = false;
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
+        .instrument(Span::root("request"));
+
+        // 测试亲自安排两轮 poll，noop 只提供接口要求的 Waker，不负责另行调度。
+        let _a = Span::root("worker-a").enter();
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(Pin::new(&mut task).poll(&mut cx).is_pending());
+        assert_eq!(Span::current().unwrap().path(), "worker-a");
+
+        // move 只带走 task。线程 A 的守卫和 Context 留在原处，线程 B 各自创建一份。
+        std::thread::spawn(move || {
+            assert!(Span::current().is_none());
+            let _b = Span::root("worker-b").enter();
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(Pin::new(&mut task).poll(&mut cx).is_ready());
+            assert_eq!(Span::current().unwrap().path(), "worker-b");
+        })
+        .join()
+        .unwrap();
+        assert_eq!(Span::current().unwrap().path(), "worker-a");
+    }
+
+    #[test]
     fn pending_then_cancel_and_panic_restore_the_caller() {
         let _parent = Span::root("caller").enter();
         let mut future = Box::pin(

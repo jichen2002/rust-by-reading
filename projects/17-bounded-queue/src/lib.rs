@@ -74,7 +74,7 @@ impl<T> BoundedQueue<T> {
         self.not_empty.notify_all();
     }
 
-    /// 当前进入等待流程但还没重新拿到锁的调用数快照。只能用于观测。
+    /// 等待计数的快照，包括刚刚拿回锁但还未减去计数的调用。只能用于观测。
     pub fn waiting(&self) -> usize {
         self.waiting.load(Ordering::Relaxed)
     }

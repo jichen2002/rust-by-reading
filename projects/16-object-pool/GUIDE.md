@@ -45,7 +45,7 @@ fn component<'p>(pool: &'p Pool<String>, input: &str)
 
 ### 3　`Guard` 没有定义 `push`，为什么可以调用？
 
-`Deref` 里的 `type Target = T` 指定解引用目标。`deref(&self) -> &T` 通过 `self.value.as_ref()` 取出 `Option<&T>`。守卫对外可用时一定装着对象，只有私有的析构逻辑会取走它，所以这里可以用 `expect` 表达这个内部不变量。可变版本通过 `as_mut` 得到 `Option<&mut T>`。
+`Deref` 里的 `type Target = T` 指定解引用目标。`deref(&self) -> &T` 通过 `self.value.as_ref()` 取出 `Option<&T>`。守卫对外可用时一定装着对象，只有私有的析构逻辑会把这个字段变为 `None`，所以这里可以用 `expect` 表达这个内部不变量。可变版本通过 `as_mut` 得到 `Option<&mut T>`。
 
 | 调用 | 实际需要的借用 |
 |---|---|
@@ -54,6 +54,8 @@ fn component<'p>(pool: &'p Pool<String>, input: &str)
 | `*first += 1` | 测试中的 `Guard<i32>` 经可变解引用直接修改内部数字 |
 
 `deref` 的输出引用跟随这一次对守卫的借用，不能借到池的整个生命周期。否则对象归还后，下一位使用者可能在旧引用还有效时修改它。
+
+拿到 `&mut T` 也意味着可以换入另一个 `T`。例如 `std::mem::replace(&mut *guard, replacement)` 会交出原对象，同时把新值留在守卫里。析构时，池重置并收回的是这个新值。池限制了同时借出的槽位数，无法保证每个槽位始终保存最初的对象。[守卫的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/src/lib.rs) 演示了替换后的下一次借出。
 
 下面用标准库里的 `Box<String>` 对照方法调用和参数转换，两者都通过借用访问字符串。
 

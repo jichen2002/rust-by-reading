@@ -47,4 +47,6 @@ cargo run -q -p mini-vec < projects/15-mini-vec/fixtures/invalid.txt
 
 运行 `cargo test -p mini-vec --locked`。测试覆盖非复制类型的移出、对齐、溢出、零大小类型和析构展开。用例只能验证选定路径，每个 `unsafe` 块旁的安全条件仍须逐条核对。
 
+若已安装带 Miri 组件的 nightly 工具链，还可以运行 `cargo +nightly miri test --locked -p mini-vec --lib`。Miri 会逐步解释执行这些单元测试，检查所走路径上是否有越界访问、读取未初始化数据等未定义行为。普通编译和阅读均无需安装 nightly。
+
 本例只提供新建、追加、弹出和共享切片，保留全部未撤销文本。容量溢出会 panic，实际分配失败由标准库分配错误处理函数接管。没有实现收缩、插入、可变切片、跨线程传递或自定义分配器。实际业务应优先选用标准库的 `Vec<T>`。

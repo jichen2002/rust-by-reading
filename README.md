@@ -2,6 +2,8 @@
 
 面向已经用 C 或 Go 写过程序、想读懂 Rust 源码的读者。每一篇都从一个能独立运行的小程序出发，沿着一份输入走到输出。遇到新的语法，就在使用它的地方解释类型、所有权和执行时机。
 
+全书共 23 个项目，可以按三个阶段阅读。01–08 从命令行走到 HTTP 服务，09–18 拆开常用组件，19–23 跟踪异步任务从创建到完成的过程。
+
 每个项目都给出一份输入、精确输出、带中文注释的源码和一条失败路径。**只读即可**。点程序名看它做什么，点「导读」沿着一次执行看变量如何变化，点「源码」直接进入实现。
 
 ## 第一阶段　从八个应用读懂基础语法
@@ -49,6 +51,22 @@
 - **`impl` 后面跟的是哪一种类型？** 从 [03 的 trait 实现](projects/03-spanfmt/GUIDE.md#parse) 读到 [04 的参数与返回类型](projects/04-tail/GUIDE.md#generic)，再看 [08 的 HTTP 响应](projects/08-kvserve/GUIDE.md#http) 如何统一多个分支。
 - **闭包里看不见的参数从哪里来？** [02 中的 query](projects/02-minigrep/GUIDE.md#filter) 和 [05 中的 self](projects/05-slowlog/GUIDE.md#fold) 都来自外层。继续看 [06 的 move 闭包](projects/06-pargrep/GUIDE.md#capture) 和 [07 的 async move](projects/07-httpcheck/GUIDE.md#tasks)，比较谁持有环境，谁驱动执行。
 - **调用方不再等待，工作还会继续吗？** [07 收回未完成的请求](projects/07-httpcheck/GUIDE.md#cancel) 与 [08 的写入确认](projects/08-kvserve/GUIDE.md#journal) 展示了两种不同的取消语义。
+- **`T`、`Self::Item`、`for<'a>` 和 `Reply<'a>` 分别由谁决定？** [09 的缓存](projects/09-lru-cache/GUIDE.md#bounds) 由调用者选键和值，[11 的迭代器](projects/11-iterkit/GUIDE.md#item) 由实现选定产出类型。[12 的回调](projects/12-middleware/GUIDE.md#hrtb) 要接受任意一次调用的借用，[22 的 GAT 对照](projects/22-mini-service/GUIDE.md#gat) 则允许返回类型随这次借用改变。
+- **为什么有时用 `impl Trait`，有时用 `dyn Trait`？** 先看 [12 如何用两种方式调用同一段逻辑](projects/12-middleware/GUIDE.md#dispatch)，再看 [22 把两条异步报价路径放进一个列表](projects/22-mini-service/GUIDE.md#dyn)。注意服务和它返回的 Future 各自在哪里选择实现。
+- **一个值移走后，原来的位置由谁管理？** [15 弹出数组元素](projects/15-mini-vec/GUIDE.md#invariant) 时缩短有效范围，[16 归还对象](projects/16-object-pool/GUIDE.md#drop) 时用 `None` 填回空位，再对照 [18 跨语言借用缓冲区](projects/18-rust-ffi/GUIDE.md#safety) 时哪些事情需要调用者保证。
+- **任务等不到数据时，线程在做什么？** 对照 [17 用条件变量等待的线程](projects/17-bounded-queue/GUIDE.md#wait)、[19 返回 Pending 的任务](projects/19-mini-executor/GUIDE.md#wake)、[20 等待 TCP 事件的循环](projects/20-mini-reactor/GUIDE.md#reactor) 和 [21 从其他队列取任务的工作线程](projects/21-mini-runtime/GUIDE.md#steal)。
+- **同一条线程交替执行多个请求，上下文会串吗？** [23 的轮询包装](projects/23-mini-tracing/GUIDE.md#instrument) 解释进入与恢复的时机，[交错测试](projects/23-mini-tracing/tests/context.rs) 让两个任务共享一条线程，再看[同一个任务换到另一条线程](projects/23-mini-tracing/GUIDE.md#migration)后会读到什么。
+
+## 看到宏时，去哪里找它生成的代码？
+
+第一次见到 `#[derive(…)]` 可以先读 [05 的解析过程](projects/05-slowlog/GUIDE.md#derive)。下表四种写法都能直接对照仓库里的宏实现。
+
+| 调用处的写法 | 宏在哪里定义 | 编译时生成什么 |
+|---|---|---|
+| `event!(…)` | [13 声明宏](projects/13-logmacro/src/lib.rs) | [把重复字段展开为一次普通函数调用](projects/13-logmacro/GUIDE.md#expand) |
+| `#[derive(Builder)]` | [14 派生过程宏](projects/14-derive-builder/builder-macro/src/lib.rs) | [为带生命周期和泛型的任务生成构造器及方法](projects/14-derive-builder/src/expanded.rs) |
+| `#[instrument]` | [23 属性过程宏](projects/23-mini-tracing/macros/src/lib.rs) | [改写异步函数体，给 Future 绑定上下文](projects/23-mini-tracing/GUIDE.md#attribute) |
+| `span_name!(" HTTP ")` | [23 函数式过程宏](projects/23-mini-tracing/macros/src/lib.rs) | [校验名称并生成字符串字面量 `"http"`](projects/23-mini-tracing/GUIDE.md#function-macro) |
 
 ## 第一篇　textstat
 
@@ -74,7 +92,11 @@ cargo run --quiet -p minigrep -- ERROR projects/02-minigrep/fixtures/requests.tx
 cargo test --workspace --locked
 ```
 
-每个项目在 `projects/` 下有独立的 `Cargo.toml` 和入口。`-p` 选择一个包，`--` 后面的参数交给该程序。01–04 和 06 只用标准库。05 用 clap、serde 和 serde_json，07 引入 Tokio 与 reqwest，08 用 Axum 处理 HTTP 请求。首次编译使用第三方库的包时，Cargo 会按 `Cargo.lock` 下载依赖。网络样例和测试均使用本机回环地址，无须外部服务。
+每个项目在 `projects/` 下有独立的 `Cargo.toml` 和入口。`-p` 选择一个包，`--` 后面的参数交给该程序。01–04 和 06 只用标准库。05 用 clap、serde 和 serde_json，07 引入 Tokio 与 reqwest，08 用 Axum 处理 HTTP 请求。
+
+19 和 21 用标准库手写执行器，20 用 mio 接收就绪事件，22 和 23 回到 Tokio。14 和 23 各带一个独立的过程宏包，所以工作区一共包含 25 个包。
+
+首次编译使用第三方库的包时，Cargo 会按 `Cargo.lock` 下载依赖。网络样例和测试均使用本机回环地址，无须外部服务。
 
 安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后运行 `mdbook build`，打开 `target/book/index.html` 即可连续阅读。书稿从各项目引入真实源码和导读。`mdbook test` 检查能独立编译的示例，依赖同包模块或外部 crate 的源码由 Cargo 在工作区内编译测试。
 

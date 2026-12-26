@@ -18,13 +18,15 @@
 
 `get<Q>` 引入了第三个参数，每次调用都可以选不同的 Q。`V` 从头到尾没有额外限制。写入时按值移入，读取时借出，淘汰时按值移出。若在整个结构体上加 `V: Clone`，测试中只能移动的 `Handle` 就无法作为值，虽然没有任何操作需要复制它。
 
-`NonZeroUsize` 表示容量已经大于零。后面若发现已满，就能断定队列中至少有一项。容量来自运行时命令行，所以作为普通字段保存。若要让容量也参与类型检查，可以用常量泛型。下面的两个数组即使元素类型相同，长度不同也会得到不同的类型。
+`NonZeroUsize` 表示容量已经大于零。后面若发现已满，就能断定队列中至少有一项。容量来自运行时命令行，所以作为普通字段保存。若要让容量也参与类型检查，可以用常量泛型。即使元素类型相同，长度不同的数组也属于不同的类型。
 
 ```rust
 struct Slots<T, const N: usize>([Option<T>; N]);
 fn capacity<T, const N: usize>(_: &Slots<T, N>) -> usize { N }
 let small = Slots([Some("login"), None]);
+let large = Slots([Some("login"), None, None]);
 assert_eq!(capacity(&small), 2);
+assert_eq!(capacity(&large), 3);
 ```
 
 `const N: usize` 声明编译时的值参数，`Slots<T, N>` 把类型和值一起传进去。无法直接拿运行时解析的容量去填这个 N。
@@ -65,7 +67,15 @@ assert_eq!(table.get::<str>(owned.as_str()), Some(&7));
 
 `let value = self.values.get(key)?` 取得 `&V`。此时对 `self.values` 的共享借用还在。编译器可以区分两个字段，允许接下来独占地修改 `self.order`。如果此时调用一个要求 `&mut self` 的辅助方法，就会要求独占整个缓存，和仍要返回的 `value` 冲突。
 
-`position` 是消费迭代器的方法，闭包参数为 `&K`，通过 `k.borrow() == key` 比较借用形式。查到下标后，迭代器结束，队列可以执行 `remove`。它交回拥有的 K，`push_back` 再取走它。命中过程中只移动键，不调用 `clone`。两个 `expect` 对应库维护的内部条件，普通的未命中在进入队列逻辑前就返回了。
+`position` 通过 `&mut self` 推进迭代器。本例的闭包参数为 `&K`，通过 `k.borrow() == key` 比较借用形式。找到第一项后，迭代器已经取过这一项，仍可以继续向后走。
+
+```rust
+let mut keys = ["home", "login", "cart"].into_iter();
+assert_eq!(keys.position(|k| k == "login"), Some(1));
+assert_eq!(keys.next(), Some("cart"));
+```
+
+缓存里用的是临时迭代器。取到下标后不再使用它，对队列的共享借用也就结束了。接着可以可变借用队列，调用 `remove` 按值取出键，`push_back` 再取走它。命中过程中只移动键，不调用 `clone`。两个 `expect` 对应库维护的内部条件，普通的未命中在进入队列逻辑前就返回了。
 
 从调用者看，`get(&mut self, key: &Q) -> Option<&V>` 的返回引用依照方法省略规则跟随接收者。可将借用关系读成 `get<'a, 'q>(&'a mut self, key: &'q Q) -> Option<&'a V>`，这里沿用原来的 Q 和约束。查询词可以先释放，但若后面还要用这个值，就不能在中途再次可变借用缓存。新一次写入可能正好淘汰它。
 
@@ -73,4 +83,4 @@ assert_eq!(table.get::<str>(owned.as_str()), Some(&7));
 
 哈希表按通常情形能很快确定命中。定位队列中的旧键却可能比较全部 n 个键，移除中间项也可能搬移其他元素。即便每次比较只花常数时间，命中和覆盖仍可能花 O(n) 时间。命令行还要计算字符串散列。追求常数时间的顺序更新时，可以让表存节点位置，用双向链接维护顺序，那又需要维护节点回收和链接一致性。
 
-核对 [Borrow 的语义约定](https://doc.rust-lang.org/std/borrow/trait.Borrow.html)、[HashMap::get](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.get)、[VecDeque::remove](https://doc.rust-lang.org/std/collections/struct.VecDeque.html#method.remove) 和 [常量泛型](https://doc.rust-lang.org/reference/items/generics.html#const-generics)。
+核对 [Borrow 的语义约定](https://doc.rust-lang.org/std/borrow/trait.Borrow.html)、[HashMap::get](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.get)、[Iterator::position](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.position)、[VecDeque::remove](https://doc.rust-lang.org/std/collections/struct.VecDeque.html#method.remove) 和 [常量泛型](https://doc.rust-lang.org/reference/items/generics.html#const-generics)。

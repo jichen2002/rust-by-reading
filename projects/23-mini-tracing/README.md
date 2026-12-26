@@ -34,7 +34,7 @@ http-2/handle end
 
 ## 阅读与验证
 
-先看[上下文](GUIDE.md#span)与[每次轮询的恢复逻辑](GUIDE.md#instrument)，再跨过[任务边界](GUIDE.md#propagation)，最后读[属性宏](GUIDE.md#attribute)和[函数式过程宏](GUIDE.md#function-macro)。
+先看[上下文](GUIDE.md#span)与[每次轮询的恢复逻辑](GUIDE.md#instrument)，接着看[同一个任务换线程](GUIDE.md#migration)和[新建子任务](GUIDE.md#propagation)的区别，最后读[属性宏](GUIDE.md#attribute)和[函数式过程宏](GUIDE.md#function-macro)。
 
 ```sh
 cargo test --locked -p mini-tracing -p mini-tracing-macros
