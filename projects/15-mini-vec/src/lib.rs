@@ -29,6 +29,8 @@ impl<T> MiniVec<T> {
         Self {
             buf: Buffer {
                 ptr: NonNull::dangling(),
+                // T 默认满足 Sized，编译时已知的字节数仍可以是 0，例如 ()。
+                // 这时容量只受元素计数上限约束，无须为元素分配字节。
                 cap: if size_of::<T>() == 0 { usize::MAX } else { 0 },
             },
             len: 0,

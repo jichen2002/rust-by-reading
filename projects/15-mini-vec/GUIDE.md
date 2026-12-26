@@ -23,10 +23,36 @@
 `MiniVec<T>` 内部由 `Buffer<T>` 管理地址和容量，外层字段 `len` 管理已经初始化的元素。每个安全方法入口和正常返回时都要满足三件事。
 
 1. `len <= cap`。只有 `0..len` 是合法的 `T`，余下的槽不能作为 `T` 读取或析构。
-2. 对于有大小且容量大于零的数组，`ptr` 指向独占的、按 `T` 对齐的整块分配。其余情况指针也要非空、对齐，但没有需要释放的存储。
+2. 当元素字节数 `size_of::<T>() > 0` 且容量 `cap > 0` 时，`ptr` 指向独占的、按 `T` 对齐的整块分配。其余情况指针也要非空、对齐，但没有需要释放的存储。
 3. 每个仍在数组内的值都由它负责析构。取走的值交给调用者，不能重复释放。
 
-`NonNull<T>` 排除了空指针值。它无法证明目标已经初始化、存储仍有效或当前拥有独占访问权。`PhantomData<T>` 是零大小标记，让类型显式表达“逻辑上持有 T”，可参与型变和自动 trait 等静态分析。当前结构已有 `Drop` 实现，编译器的析构检查已会考虑泛型 `T`，这里保留标记是为了写明拥有关系。标记本身不会执行元素析构，也不会让裸指针自动获得跨线程共享能力。
+`NonNull<T>` 排除了空指针值。它无法证明目标已经初始化、存储仍有效或当前拥有独占访问权。`PhantomData<T>` 是零大小标记，让类型显式表达“逻辑上持有 T”，参与编译器对类型关系的判断。例如，含引用的类型能否用在要求更短借用的位置，涉及型变。当前结构已有 `Drop` 实现，编译器的析构检查已会考虑泛型 `T`，这里保留标记是为了写明拥有关系。
+
+标记本身不会执行元素析构，也不会让裸指针自动获得跨线程共享能力。编译器推导自动 trait 时也会考虑标记里的类型。可对照 [17 的 Send 和 Sync](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#send)，以及 [21 用 `PhantomData<Rc<()>>` 限制执行器跨线程移动的例子](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/GUIDE.md#shutdown)。
+
+#### 元素满足 Sized，为什么还要检查字节数？
+
+`MiniVec<T>` 的类型参数默认有 `T: Sized` 约束。它要求编译时知道一个 `T` 占多少字节，答案可以是零。标准库的 [`size_of::<T>()`](https://doc.rust-lang.org/std/mem/fn.size_of.html) 返回一个 `usize`。这里把约束显式写出来，方便看清它允许哪些类型。
+
+```rust
+fn slot_bytes<T: Sized>() -> usize {
+    std::mem::size_of::<T>()
+}
+assert_eq!(slot_bytes::<u32>(), 4);
+assert_eq!(slot_bytes::<()>(), 0);
+assert!(slot_bytes::<&str>() > 0);
+```
+
+`&str` 是引用，引用自身的大小固定。去掉 `&` 就变成了字符串切片类型 `str`，不同切片可以包含不同数量的字节。仅凭类型无法确定这个值占多少字节，调用处就无法满足 `T: Sized`。
+
+```compile_fail,E0277
+fn slot_bytes<T: Sized>() -> usize {
+    std::mem::size_of::<T>()
+}
+let _ = slot_bytes::<str>(); // E0277，str 不满足 Sized
+```
+
+[09 的查找方法](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/GUIDE.md#borrow) 用 `?Sized` 放宽了查询类型的约束，因为它只接收引用。这里要把元素按值放入一组等宽的槽。`MiniVec<()>` 是合法的，`new` 给它的逻辑容量是 `usize::MAX`，仍然不用为槽分配内存。
 
 <a id="allocation"></a>
 
