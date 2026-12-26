@@ -22,9 +22,12 @@ impl Request {
         else {
             return Err("需要商品、数量和处理毫秒数");
         };
+        // 下方 Self { count, … } 把 parse 的目标定为 NonZeroU16，
+        // 所以零和超出 u16 的值都会走 map_err。省略类型实参仍然有范围检查。
         let count = count.parse().map_err(|_| "数量必须是 1 至 65535 的整数")?;
         let delay = delay.parse::<u32>().map_err(|_| "处理毫秒数必须是 u32")?;
         Ok(Self {
+            // 同样是 into，product 由 &str 复制成 String，delay 则由 u32 无损扩成 u64。
             product: product.into(),
             count,
             delay: Duration::from_millis(delay.into()),
@@ -52,6 +55,7 @@ impl Service<Request> for Catalog {
             "pear" => 450,
             _ => return Err(Missing),
         };
+        // get 取出普通 u16。乘法前先扩为 u32，避免在 u16 上计算总价时溢出。
         let units = request.count.get();
         Ok(Quote {
             units,
@@ -67,7 +71,8 @@ fn quotes() -> impl Service<Request, Response = String, Error = Timed<Missing>> 
         budget: Duration::from_millis(300),
     };
     // Limit::new 的第二个参数把 try_into 的目标定为 NonZeroUsize。
-    // 零或超出 usize 范围的值会转换失败。这里的常量 2 能表示且非零。
+    // 这里无后缀的 2 推断为 usize，转成 NonZeroUsize 时只需检查非零。
+    // 若已经有 u16 变量，可先 usize::from(n) 再 try_into()，转换不会自动串联。
     let limited = Limit::new(timed, 2.try_into().unwrap());
     MapResponse {
         inner: limited,
@@ -85,6 +90,7 @@ pub async fn quote_batch(input: &str) -> Result<String, String> {
         .collect::<Result<_, _>>()?;
     let service = Arc::new(quotes());
     let mut tasks = JoinSet::new();
+    // 为每个输入位置保留一格。预先给定长度才能用下标赋值，仅预留容量还不够。
     let mut rows = vec![String::new(); requests.len()];
     for (index, request) in requests.into_iter().enumerate() {
         // 每个任务克隆同一份服务的句柄，所有请求才能共享同一个 Limit。
@@ -187,9 +193,13 @@ mod tests {
             },
             map: |quote: Quote| format!("{} 分", quote.total_cents),
         };
+        // 两种服务的具体类型不同，数组统一保存 trait 对象引用。
+        // zip 每次配对一项服务和一条预期文字，较短的一侧用完就结束。
         let services: [&dyn DynQuotes; 2] = [&regular, &compact];
         for (service, expected) in services.into_iter().zip(["OK 2 件 600 分", "600 分"]) {
             let reply = service.quote(Request::parse("apple 2 20").unwrap()).await;
+            // ok 把 Err 丢成 None。as_deref 再从 Option<String> 借出 Option<&str> 供比较。
+            // 下一次调用要核对错误种类，就不能用 ok 丢掉错误了。
             assert_eq!(reply.ok().as_deref(), Some(expected));
             let late = service.quote(Request::parse("apple 2 900").unwrap()).await;
             assert!(matches!(late, Err(Timed::Timeout)));

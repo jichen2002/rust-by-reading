@@ -39,6 +39,6 @@ pear	OK 1 件 450 分
 
 ## 阅读入口
 
-[异步方法与 Send](GUIDE.md#service) · [层层推导泛型](GUIDE.md#layers) · [交换顺序](GUIDE.md#order) · [普通关联类型与 GAT](GUIDE.md#gat) · [两种动态分发](GUIDE.md#dyn) · [任务回收](GUIDE.md#tasks)
+[解析与类型转换](GUIDE.md#input) · [异步方法与 Send](GUIDE.md#service) · [层层推导泛型](GUIDE.md#layers) · [交换顺序](GUIDE.md#order) · [普通关联类型与 GAT](GUIDE.md#gat) · [两种动态分发](GUIDE.md#dyn) · [任务回收](GUIDE.md#tasks)
 
 `cargo test --locked -p mini-service` 会在暂停的 Tokio 时钟下让两个请求争用一张许可。相同请求、相同预算，只调换两层的顺序，便能观察排队时间对最终结果的影响。

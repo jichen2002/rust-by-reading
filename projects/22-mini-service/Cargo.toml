@@ -5,9 +5,11 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# 单线程运行时和入口宏驱动任务，time 用于延时与超时，sync 提供信号量。
+# rt 提供运行时与任务调度，macros 启用 main、test 属性和 join! 宏。
+# time 用于延时与超时，sync 提供信号量。入口只用当前线程，无需 rt-multi-thread。
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 
 [dev-dependencies]
-# 测试中暂停逻辑时钟，验证排队是否计入超时时间，不依赖机器运行速度。
+# 测试额外启用 test-util，允许 start_paused 暂停 Tokio 时钟，
+# 用逻辑时间验证排队是否计入超时，不依赖机器运行速度。
 tokio = { version = "1", features = ["test-util"] }

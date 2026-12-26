@@ -9,6 +9,7 @@ pub(crate) trait Service<Request>: Sync {
     type Response;
     type Error;
 
+    // Rust 2024 的 prelude 已经引入标准库的 Future，因此文件顶部无须再写 use。
     // 在 trait 方法返回位置明确要求 Future 可跨线程移动，JoinSet::spawn 需要这个保证。
     // 具体实现仍可写 async fn，编译器会检查它生成的 Future 是否满足约束。
     fn call(
@@ -60,6 +61,7 @@ impl<R: Send, S: Service<R>> Service<R> for Deadline<S> {
         // 外层 Result 由计时器产生，内层 Result 由服务产生。
         let result = tokio::time::timeout(self.budget, self.inner.call(request)).await;
         match result {
+            // Timed::Inner 是可调用的变体构造器，map_err 只在内层失败时用它包装错误。
             Ok(reply) => reply.map_err(Timed::Inner),
             Err(_) => Err(Timed::Timeout),
         }
@@ -89,6 +91,7 @@ impl<R: Send, S: Service<R>> Service<R> for Limit<S> {
     async fn call(&self, request: R) -> Result<Self::Response, Self::Error> {
         // 只有此层持有信号量，没有关闭入口。具名守卫必须跨过下一处 await。
         // 若写成 let _ = ...，许可会在当前语句结束时立即归还。
+        // acquire 返回的 Future 就绪时，成功值是借用信号量的 SemaphorePermit。
         let _permit = self.slots.acquire().await.expect("内部信号量始终开放");
         self.inner.call(request).await
     }
@@ -111,6 +114,7 @@ mod tests {
         }
     }
 
+    // 测试宏创建暂停逻辑时钟的运行时。没有可运行的工作时，Tokio 能直接推进到下个计时点。
     #[tokio::test(start_paused = true)]
     async fn layer_order_decides_whether_waiting_counts() {
         let budget = Duration::from_millis(100);
@@ -134,6 +138,7 @@ mod tests {
             budget,
         };
         let (a, b) = tokio::join!(outside.call(70), outside.call(70));
+        // | 在模式里连接两种合法结果。只要求一个成功、一个超时，不假定谁先领到许可。
         assert!(matches!(
             (a, b),
             (Ok(70), Err(Timed::Timeout)) | (Err(Timed::Timeout), Ok(70))

@@ -10,6 +10,8 @@ fn cli() -> Command {
 fn example_matches_exactly() {
     let out = cli().arg("fixtures/requests.txt").output().unwrap();
     assert!(out.status.success());
+    // arg 给进程传的路径相对包目录。include_bytes! 则在编译时相对本测试文件读取样本，
+    // 按字节比较还能发现制表符或末尾换行的差异。
     assert_eq!(out.stdout, include_bytes!("../fixtures/output.txt"));
     assert!(out.stderr.is_empty());
 }

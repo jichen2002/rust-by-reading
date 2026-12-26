@@ -2,6 +2,52 @@
 
 先看 [catalog.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 中的 `Catalog::call`。它按请求延时，查苹果和梨的价格，再返回件数和总价。它没有决定并发上限、请求期限或输出格式。调用方为什么能把一套新的规则包在它外面，最后仍然只调用一次 `service.call(request).await`？
 
+<a id="input"></a>
+
+### 从文件中的 `apple 2 20` 到一笔请求
+
+[命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/main.rs) 和 [07 的入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#cli) 都用 `#[tokio::main(flavor = "current_thread")]`。运行时在当前线程推进任务。`fs::read_to_string` 和 `Write::write_all` 都是同步操作，分别在提交第一笔报价之前和成功回收全部报价之后执行。
+
+`Request::parse` 先借用输入行的三个词，构造请求时再决定哪些值要自己持有。
+
+| 原词 | 转换 | 依据 |
+|---|---|---|
+| `"apple"` | `product.into()` 产生独立的 `String` | 目标字段的类型决定转换方向，任务无需借用整份文件 |
+| `"2"` | `count.parse()` 解析成 `NonZeroU16` | 结构体的 `count` 字段约束了成功类型。零在解析阶段就被拒绝，报价时 `get()` 取回 `u16` |
+| `"20"` | 先解析为 `u32`，再由 `delay.into()` 扩为 `u64` | `Duration::from_millis` 要求毫秒数为 `u64`。此处扩宽无需处理失败 |
+
+对照组装服务的 `2.try_into().unwrap()`。`Limit::new` 要求 `NonZeroUsize`，没有后缀的 `2` 在这里推断为 `usize`。从 `usize` 转成 `NonZeroUsize` 要检查零值，故 `try_into` 返回 `Result`。这里可以直接 `unwrap`，因为常量 2 非零。下面把两种转换分开看，分别用 2 和 0 比较结果。
+
+```rust
+use std::num::NonZeroUsize;
+
+let delay: u64 = 2_u32.into();
+let permits: NonZeroUsize = 2.try_into().unwrap();
+assert_eq!(delay, 2);
+assert_eq!(permits.get(), 2);
+
+let delay: u64 = 0_u32.into();
+let permits: Result<NonZeroUsize, _> = 0.try_into();
+assert_eq!(delay, 0);
+assert!(permits.is_err());
+```
+
+如果输入已经有明确类型 `u16`，把 `2` 改成 `2_u16` 会怎样？编译器要找到这对源类型和目标类型之间的转换实现，不能把几次可行的转换自动串起来。
+
+```compile_fail,E0277
+use std::num::NonZeroUsize;
+let permits: NonZeroUsize = 2_u16.try_into().unwrap(); // E0277，缺少从 u16 直接转换的实现
+```
+
+显式用 `usize::from` 做一次无损转换，接下来才是非零检查。
+
+```rust
+use std::num::NonZeroUsize;
+let n = 2_u16;
+let permits: NonZeroUsize = usize::from(n).try_into().unwrap();
+assert_eq!(permits.get(), 2);
+```
+
 <a id="service"></a>
 
 ### 1　异步 trait 的调用者需要哪些保证？
@@ -148,6 +194,8 @@ fn choose(_: &dyn Service) {}
 |---|---|---|
 | `&dyn DynQuotes` | 借来的服务引用背后，可以是常规服务或简版服务 | `quote(request)` 按当前服务选择实现 |
 | `Pin<Box<dyn Future<Output = Result<String, Timed<Missing>>> + Send + 'a>>` | 统一的指针背后，可以是任一实现创建的 Future | `.await` 驱动它时，按当前 Future 选择 `poll` |
+
+测试用 `services.into_iter().zip(…)` 将服务和预期文字一一配对。`reply.ok()` 把 `Result<String, Timed<Missing>>` 简化成 `Option<String>`，再用 `as_deref()` 借出 `Option<&str>`。该断言只关心成功文字是否匹配，错误都会变成 `None`。对超时路径，`matches!(late, Err(Timed::Timeout))` 要求保留完整的错误类型，换成 `late.is_err()` 就无法排除商品缺失。
 
 `type Reply<'a> = …` 给第二行的长类型取了别名。`fn quote(&self, request: Request) -> Reply<'_>` 中，唯一输入引用是 `&self`，所以可以展开成 `fn quote<'a>(&'a self, request: Request) -> Reply<'a>`。这里 `request` 已经按值移入，Future 仍然可以借用服务。若从别名里的 `dyn Future` 去掉 `+ 'a`，并移除别名的生命周期参数，在这个类型定义里对象的生命周期约束会默认成 `'static`，便无法普遍容纳借用局部服务的 Future。
 
