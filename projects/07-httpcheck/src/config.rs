@@ -27,7 +27,8 @@ struct FileService {
     url: String,
 }
 
-/// 一批检查使用同一个并发上限和单次请求超时。字段只在当前 crate 内可见。
+/// 一批检查使用同一个并发上限和单次请求超时。
+/// `pub(crate)` 让本库的其他模块能读字段。同包的 main.rs 是另一个 crate，只能走公开接口。
 #[derive(Debug)]
 pub struct Config {
     pub(crate) concurrency: usize,
@@ -48,15 +49,18 @@ impl Config {
     /// 服务名必须唯一、非空且不含空白或控制字符。只允许本机回环地址的明文 HTTP。
     /// 文件格式错误、空列表、非法服务或零值参数都会拒绝整批配置。
     pub fn parse(text: &str) -> Result<Self, Error> {
+        // 左侧的类型决定 from_str 应调用哪个 Deserialize 实现。成功只代表满足文件结构与字段类型。
         let file: FileConfig = serde_json::from_str(text)?;
         if file.services.is_empty() {
             return Err("services 至少需要一个服务".into());
         }
 
+        // 标准库的 HashSet<String> 只用来判重，输出顺序由另一份 Vec<Service> 保留。
         let mut names = HashSet::new();
         let mut services = Vec::new();
         for entry in file.services {
             let name = entry.name;
+            // chars() 逐个给出 Unicode 标量值。any 找到第一个满足条件的字符就停止。
             if name.is_empty() || name.chars().any(|c| c.is_whitespace() || c.is_control()) {
                 return Err("服务名不能为空，也不能含空白或控制字符".into());
             }

@@ -74,5 +74,7 @@ slow	TIMEOUT	301 ms
 4. [从闭包到异步块](GUIDE.md#tasks)　`move ||`、`async move` 和 `spawn` 分别做什么？
 5. [限制并发](GUIDE.md#limit)　第二项先完成，第三项何时获准开始？
 6. [中断与退出](GUIDE.md#cancel)　谁持有任务集合，如何确保退出时没有遗留的检查任务？
+7. [命令行入口与测试](GUIDE.md#cli)　同包的入口为什么不能直接读配置字段？
+8. [本地服务的异步读写](GUIDE.md#local-io)　`take`、`read_line`、`write_all` 分别来自哪个 trait？
 
 在仓库根目录运行 `cargo test -p httpcheck --locked`。[配置测试](tests/config.rs) 检查拒绝条件，[网络测试](tests/checks.rs) 通过本机临时端口验证并发上限、结果顺序、取消和真实进程的退出码。测试不依赖上述样例进程或任何外部服务。依赖已缓存时可在命令末尾加 `--offline`。

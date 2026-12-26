@@ -23,10 +23,12 @@ async fn main() -> ExitCode {
 /// 只接受一个配置文件路径。报告按整批写出，信号和命令本身的错误写入标准错误。
 async fn command() -> Result<ExitCode, Error> {
     let mut args = env::args_os().skip(1);
+    // 两次 next 分别检查必需的路径和多余的参数。path 是 OsString，文件名无须能转成 UTF-8。
     let (Some(path), None) = (args.next(), args.next()) else {
         return Err("用法：httpcheck <配置文件.json>".into());
     };
     // 只在启动阶段同步读取一份小配置，此时还没有其他请求需要这个线程推进。
+    // 内层 ? 取出 String，& 让 parse 借用它。外层 ? 取出拥有数据的 Config，语句结束就能释放原文。
     let config = Config::parse(&fs::read_to_string(path)?)?;
     // 把等待信号的 Future 传进去。在这里先 await 就要等用户按键后才会开始检查。
     match httpcheck::run(config, tokio::signal::ctrl_c()).await? {
@@ -39,6 +41,7 @@ async fn command() -> Result<ExitCode, Error> {
                     code = ExitCode::from(1);
                 }
             }
+            // std::io::Write 的 flush 把缓冲区交给底层输出。失败时 ? 仍能让 main 报告写出错误。
             out.flush()?;
             Ok(code)
         }

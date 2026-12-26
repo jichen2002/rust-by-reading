@@ -11,7 +11,7 @@ use std::io;
 use reqwest::Client;
 use tokio::task::{JoinError, JoinSet};
 
-// 调用者只需知道 httpcheck::Config 等公开名字，内部模块如何划分可以改变。
+// pub use 在库根重新导出类型。调用者可写 httpcheck::Config，config 模块本身依旧私有。
 pub use config::Config;
 pub use probe::{Outcome, Report};
 
@@ -34,6 +34,7 @@ pub async fn run(
     config: Config,
     stop: impl Future<Output = io::Result<()>>,
 ) -> Result<Batch, Error> {
+    // 这里用 reqwest 的构建器依次关闭代理、跳转和自动重试，最后 build 才尝试创建客户端。
     // builder 配置对所有请求都有效。限制访问范围时，还要避免代理和重定向改变目的地。
     let client = Client::builder()
         .no_proxy()
@@ -44,10 +45,13 @@ pub async fn run(
 
     // 集合归 run 所有，drive 只借用它。这样即使 drive 没有运行到末尾，
     // 另一条分支胜出后，run 也可以收回集合里的任务。
+    // drive 的参数把元素类型定为 (usize, Report)。select! 在当前任务中轮询两个分支，
+    // 第一个匹配的分支给出整个表达式的值，另一个分支的 Future 随后被丢弃。
     let mut jobs = JoinSet::new();
     let result = tokio::select! {
         // 同一轮都就绪时，按书写顺序先检查 stop。
         biased;
+        // 左侧是匹配完成值的模式。|()| 解构 Ok 内的单元值，map_err 把错误统一为 Error。
         signal = stop => signal.map(|()| Batch::Cancelled).map_err(Error::from),
         reports = drive(config, client, &mut jobs) => reports.map(Batch::Finished).map_err(Error::from),
     };
@@ -87,6 +91,8 @@ async fn drive(
     }
 
     // 每个下标唯一，不需要稳定排序。最后按值取出 Report，无须复制名字或错误。
+    // 排序闭包接收 &(usize, Report)，所以 index 是 &usize，要用 * 复制出排序键。
+    // 接下来 into_iter() 交出 (usize, Report)，map 的闭包可以直接移走 report。
     ready.sort_unstable_by_key(|(index, _)| *index);
     Ok(ready.into_iter().map(|(_, report)| report).collect())
 }

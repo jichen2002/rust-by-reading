@@ -21,6 +21,8 @@ async fn local() -> TcpListener {
 /// 每个服务的名字也作路径。测试与 CLI 走同一个配置解析入口。
 fn config(listener: &TcpListener, limit: usize, ms: u32, names: &[&str]) -> Config {
     let address = listener.local_addr().unwrap();
+    // names.iter() 借出切片里的 &str，所以 name 是 &&str。json! 构造拥有数据的 Value，
+    // collect 收齐后 services 是 Vec<serde_json::Value>，不再引用 names。
     let services: Vec<_> = names
         .iter()
         .map(|name| json!({"name": name, "url": format!("http://{address}/{name}")}))
@@ -32,8 +34,11 @@ fn config(listener: &TcpListener, limit: usize, ms: u32, names: &[&str]) -> Conf
 /// 读完一次 GET 的请求头，保留连接，由各测试决定何时响应。
 async fn accept(listener: &TcpListener) -> (String, TcpStream) {
     let (mut stream, _) = listener.accept().await.unwrap();
+    // AsyncBufReadExt::lines 取走读取器，按行给出不带换行符的字符串。
+    // next_line().await 得到 io::Result<Option<String>>。两次 unwrap 分别要求读取成功且尚未结束。
     let mut lines = BufReader::new(&mut stream).lines();
     let first = lines.next_line().await.unwrap().unwrap();
+    // nth(1) 跳过方法名，借到路径。返回前要用 to_owned 复制成独立于 first 的 String。
     let path = first.split_whitespace().nth(1).unwrap();
     while !lines.next_line().await.unwrap().unwrap().is_empty() {}
     (path.to_owned(), stream)
@@ -41,9 +46,11 @@ async fn accept(listener: &TcpListener) -> (String, TcpStream) {
 
 async fn reply(mut stream: TcpStream, status: &str) {
     let response = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    // AsyncWriteExt 为 TCP 连接提供异步 write_all。这里要求整份响应成功写出。
     stream.write_all(response.as_bytes()).await.unwrap();
 }
 
+// #[tokio::test] 为这个异步测试建立运行时，默认在当前线程推进任务。
 #[tokio::test]
 async fn admits_two_then_reuses_one_slot_and_restores_order() {
     let listener = local().await;
@@ -52,6 +59,7 @@ async fn admits_two_then_reuses_one_slot_and_restores_order() {
         // 前两个请求都必须抵达，且没有收到响应前，第三个不能进来。
         let a = accept(&listener).await;
         let b = accept(&listener).await;
+        // a.0 是请求路径，a.1 是连接。按路径辨认两个元组，避免假设 TCP 连接的到达顺序。
         let (first, second) = if a.0 == "/first" { (a, b) } else { (b, a) };
         assert_eq!(first.0, "/first");
         assert_eq!(second.0, "/second");
@@ -78,6 +86,7 @@ async fn admits_two_then_reuses_one_slot_and_restores_order() {
         panic!("不应取消");
     };
     assert_eq!(reports.len(), 3);
+    // zip 按位置配对，较短一侧用尽就停。前面的长度断言同时排除了少行和多行。
     for (report, expected) in
         reports
             .iter()
@@ -105,6 +114,7 @@ async fn status_is_available_before_the_response_body() {
             .unwrap();
         stream
     };
+    // _connection 仍然绑定连接，开头的下划线只表示后文不直接用它。
     let (batch, _connection) = timeout(DEADLINE, async {
         tokio::join!(run(config, pending()), server)
     })
@@ -130,6 +140,7 @@ async fn preserves_redirect_and_distinguishes_disconnect_from_timeout() {
         // 保留最后一条连接但不发响应头，等客户端超时后关闭连接。
         let (path, mut third) = accept(&listener).await;
         assert_eq!(path, "/slow");
+        // AsyncReadExt::read 尝试填充一字节缓冲区，成功读到 0 字节表明对端已结束发送。
         assert_eq!(third.read(&mut [0]).await.unwrap(), 0);
     };
     let (batch, ()) = timeout(DEADLINE, async {
@@ -223,6 +234,7 @@ async fn cli_uses_status_to_choose_exit_code_and_keeps_stderr_empty() {
     ] {
         let input = path.clone();
         // Command::output 会阻塞调用线程，将它交给阻塞线程池，本线程继续收请求。
+        // move 交出克隆的 PathBuf，原路径下一轮还要用。env! 在编译时取得 Cargo 提供的程序路径。
         let child = tokio::task::spawn_blocking(move || {
             Command::new(env!("CARGO_BIN_EXE_httpcheck"))
                 .arg(input)
@@ -231,6 +243,7 @@ async fn cli_uses_status_to_choose_exit_code_and_keeps_stderr_empty() {
         });
         let (_, stream) = timeout(DEADLINE, accept(&listener)).await.unwrap();
         reply(stream, status).await;
+        // await 得到 Result<Output, JoinError>，取出 Output 后还要单独判断子进程的退出码。
         let output = child.await.unwrap();
         assert_eq!(output.status.code(), Some(code));
         assert!(output.stderr.is_empty());

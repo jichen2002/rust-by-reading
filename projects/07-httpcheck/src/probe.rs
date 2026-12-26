@@ -29,7 +29,7 @@ pub struct Report {
 impl Report {
     /// 仅 HTTP 2xx 算作健康。借用记录，调用者之后仍可打印它。
     pub fn healthy(&self) -> bool {
-        // if 是模式守卫。先匹配 Http，再检查其中的状态码。
+        // matches! 只回答是否匹配。借用枚举时 code 是 &StatusCode，if 守卫再判断是否属于 2xx。
         matches!(&self.outcome, Outcome::Http(code) if code.is_success())
     }
 }
@@ -44,11 +44,13 @@ async fn status(client: &Client, url: Url) -> reqwest::Result<StatusCode> {
 
 /// 把请求失败也变成一行结果，这样其他服务能继续检查。
 pub(crate) async fn probe(client: &Client, service: Service) -> Report {
+    // Instant 记录单调时钟上的时刻，elapsed() 返回 Duration，包含在网络等待中挂起的时间。
     let start = Instant::now();
     // 等待时需要保留 start 和 service.name。移走 url 后仍可用未移动的字段。
     let outcome = match status(client, service.url).await {
         Ok(code) => Outcome::Http(code),
         Err(error) if error.is_timeout() => Outcome::Timeout,
+        // without_url 取走错误并返回去掉 URL 的版本，避免把查询参数带进后续诊断。
         Err(error) => Outcome::Network(error.without_url()),
     };
     Report {

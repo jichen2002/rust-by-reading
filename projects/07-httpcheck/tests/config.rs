@@ -5,18 +5,21 @@ use std::process::Command;
 use httpcheck::Config;
 use serde_json::{Value, json};
 
+// include_str! 按当前源文件的位置在编译时读入 UTF-8 文本。运行测试时无需再找这份文件。
 const EXAMPLE: &str = include_str!("../fixtures/services.json");
 
 #[test]
 fn accepts_example_and_ipv6_loopback() {
     Config::parse(EXAMPLE).unwrap();
     let mut config: Value = serde_json::from_str(EXAMPLE).unwrap();
+    // serde_json::Value 表示任意 JSON 值。按键进入数组，按下标选中第一项，再用 json! 替换 URL。
     config["services"][0]["url"] = json!("http://[::1]:8080/health");
     Config::parse(&config.to_string()).unwrap();
 }
 
 #[test]
 fn rejects_zero_limits_empty_or_ambiguous_services() {
+    // 每次从合法样例重新构造 Value，只改一个条件，避免上一轮的错误遮住当前错误。
     for (field, value) in [
         ("concurrency", json!(0)),
         ("timeout_ms", json!(0)),
@@ -55,6 +58,8 @@ fn rejects_non_local_targets_and_unsupported_urls() {
 fn invalid_invocations_exit_with_two_without_printing_reports() {
     // Cargo.toml 一定存在，但内容不是 JSON。用它覆盖读取成功、解析失败这一条路径。
     for args in [vec![], vec!["Cargo.toml"], vec!["one", "two"]] {
+        // env! 取得 Cargo 构建的二进制路径。output 收集标准输出、标准错误和退出状态，
+        // 子进程能正常启动并退出就可能得到 Ok，退出码还要单独检查。
         let output = Command::new(env!("CARGO_BIN_EXE_httpcheck"))
             .args(args)
             .output()

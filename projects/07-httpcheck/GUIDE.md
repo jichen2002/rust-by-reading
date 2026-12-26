@@ -204,9 +204,33 @@ require_static(async move { borrowed.len() });
 
 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/src/main.rs) 使用 `#[tokio::main(flavor = "current_thread")]`。属性宏生成普通入口，创建运行时并驱动异步入口。网络等待能相互交错，所以一个线程也足以演示这组并发检查。启动时同步读一份小配置，全部检查完成后同步写报告，运行中的网络任务没有夹在这两个阻塞步骤里。
 
+在 `Config::parse(&fs::read_to_string(path)?)?` 里，内层 `?` 从读文件的结果中取出 `String`。`&` 借用这份临时值，传参时可转换为 `&str`。外层 `?` 取出 `Config`，它已经拥有名字和 URL，原文本在这条语句后就能释放。[05 的反序列化](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#derive) 同样通过类型决定怎样读 JSON。这里先得到 `FileConfig`，再检查服务名和目标地址，最后才交出可用于发请求的配置。
+
+为什么 `main.rs` 能用 `Config::parse`，却不能直接写 `config.timeout`？Cargo 把同一个包里的 `lib.rs` 和 `main.rs` 编译成两个 crate。库里的 `pub use config::Config` 把类型公开在库根，`pub fn parse` 也允许外部调用。字段上的 `pub(crate)` 把访问限制在库里，因此 `run` 能读超时值，同包的命令行入口和集成测试仍须通过公开接口使用它。
+
 `run(config, tokio::signal::ctrl_c()).await?` 先等候整批结果。`?` 只传播批次级错误，最终映射到退出码 `2`。若得到了 `Batch::Cancelled`，程序把取消消息写到标准错误，返回 `130`。`Batch::Finished(reports)` 则逐条写出报告。任何一项不健康都会把退出码改为 `1`，后续成功项不会再把它改回 `0`。
 
 [网络测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/tests/checks.rs) 把这些约定变成可以观察的行为。测试服务先接住两条连接，暂缓答复，确认第三条没有到达。它先回复第二条，在第一条仍然等待时接收第三条。另一项测试让第一条完成、第二条等待，再交出停止信号，检查第二条连接关闭、第三条没有发出。另一条连接先交出状态码和响应头，承诺还有 10 个字节的正文，却迟迟不发送。客户端仍能及时返回健康，这就验证了检查的边界。整个过程只使用本机临时端口。
+
+<a id="local-io"></a>
+
+## 8　样例服务如何在同一条连接上先读后写？
+
+打开 [local_service.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/examples/local_service.rs)。`listener.accept().await?` 交出 `(TcpStream, SocketAddr)`。第一个值移入新任务，第二个值由 `_` 忽略。`/slow` 分支等待 Tokio 计时器时，当前线程可以继续推进监听循环。
+
+`tokio::io` 的三个扩展 trait 为具备基本读写能力的类型提供便捷方法。`use` 把这些 trait 引入作用域，Cargo 的 `io-util` 功能让它们可用。三个方法里，只有后两个需要等待。
+
+| 源码里的调用 | 方法来自哪里 | 这一步交出什么 |
+|---|---|---|
+| `(&mut stream).take(4096)` | [AsyncReadExt](https://docs.rs/tokio/1/tokio/io/trait.AsyncReadExt.html#method.take) | 立即得到 `Take<&mut TcpStream>`，没有读取字节。请求行和所有头字段共用 4096 字节 |
+| `reader.read_line(&mut line).await` | [AsyncBufReadExt](https://docs.rs/tokio/1/tokio/io/trait.AsyncBufReadExt.html#method.read_line) | `io::Result<usize>`。成功时把文本追加到 `line`，返回本次读入的字节数 |
+| `stream.write_all(response.as_bytes()).await` | [AsyncWriteExt](https://docs.rs/tokio/1/tokio/io/trait.AsyncWriteExt.html#method.write_all) | `io::Result<()>`。全部写出时得到 `Ok(())`，中途出错仍可能已写出部分字节 |
+
+和 [04 的同步 `BufRead::read_line`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#buffer) 一样，复用同一个 `String` 时要先 `clear()`。同步版本在方法返回时就拿到结果，Tokio 版本先给出 Future，等待数据时可以挂起。这里的 `"\r\n"` 是两个字节，代表请求头结束。若还没见到空行就读到 0，可能是对端结束发送，也可能是 `take` 的额度耗尽，样例会直接结束这条连接。
+
+`take` 按值接收调用者。若写 `stream.take(4096)`，移走的是连接本身。现在交出的是一个可变引用，`BufReader` 最后一次使用之后，这次借用可以结束。写响应时仍能借用原连接，正好对应 [02 的最后使用点](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use)。
+
+再看测试里的两个同名调用。向 `TcpStream` 写响应使用上表的异步 `write_all`。准备子进程配置时，`File` 用的是标准库 `std::io::Write::write_all`，直接返回结果。测试通过 `spawn_blocking` 把等待子进程的 `Command::output` 放到阻塞线程上，当前运行时才能接收并回复子进程发来的请求。若直接在唯一的运行时线程上同步等子进程，就会耽误处理它正在等待的响应。
 
 ### 核对接口
 
