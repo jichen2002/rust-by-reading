@@ -9,7 +9,8 @@ const SECOND: u64 = 1_000;
 const MINUTE: u64 = 60 * SECOND;
 
 /// 一段非负时长。元组结构体只有一个字段，外部代码通过解析构造它。
-/// derive 为这个类型生成调试输出和相等比较所需的实现，便于测试。
+/// derive 按字段生成实现。Debug 用于 {:?}，PartialEq 提供 == 和 !=，
+/// Eq 额外承诺每个值都与自身相等。这里唯一的 u64 字段满足这些约束。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Span(u64);
 
@@ -28,6 +29,7 @@ pub enum ParseSpanError {
     Overflow,
 }
 
+// FromStr 来自标准库，Span 定义在当前 crate，因此可以在这里实现这个 trait。
 impl FromStr for Span {
     // Err 是 FromStr 要求指定的关联类型。这份实现把它确定为 ParseSpanError。
     type Err = ParseSpanError;
@@ -45,6 +47,7 @@ impl FromStr for Span {
         let split = input
             .find(|c: char| !c.is_ascii_digit())
             .unwrap_or(input.len());
+        // unwrap_or 在 Some 时取出位置，None 时取默认值。split_at 借出前后两段 &str。
         let (digits, unit) = input.split_at(split);
         if digits.is_empty() {
             return Err(ParseSpanError::MissingNumber);
@@ -59,7 +62,7 @@ impl FromStr for Span {
         };
 
         // 已知是非空十进制数字串，解析失败只可能是数值太大。
-        // map_err 转换错误类型。? 在失败时从 from_str 提前返回。
+        // map_err 只转换 Err，|_| 不绑定原来的 ParseIntError。? 在失败时从 from_str 提前返回。
         let n = digits
             .parse::<u64>()
             .map_err(|_| ParseSpanError::Overflow)?;
@@ -72,6 +75,7 @@ impl FromStr for Span {
 impl Display for Span {
     /// 按从大到小的顺序输出非零部分。零单独写为 0ms。
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        // &mut 让当前调用独占借用格式化器，'_ 留给编译器推断格式化器内部的生命周期。
         let ms = self.as_millis();
         // 数组中的元素都是 (u64, &str)。每轮 for 直接解构出数值和单位。
         let parts = [

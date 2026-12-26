@@ -14,7 +14,42 @@
 | `impl FromStr for Span` | 为 Span 实现标准库的 FromStr | 按接口要求定义 `Err` 和 `from_str` |
 | `impl Display for Span` | 让格式化系统知道怎样显示 Span | 用 `fmt` 把内容交给格式化器 |
 
-Go 读者熟悉通过方法集满足接口。这里的普通 trait 需要编译器能找到相应的实现。单独写一个同名固有方法，`str::parse` 仍然找不到 `FromStr` 实现。反过来，`Span` 可以同时实现多个 trait。`#[derive(Debug, PartialEq, Eq)]` 请编译器根据字段生成调试格式和相等比较的实现，省去重复代码。
+Go 读者熟悉通过方法集满足接口。这里的普通 trait 需要编译器能找到相应的实现。单独写一个同名固有方法，`str::parse` 仍然找不到 `FromStr` 实现。反过来，`Span` 可以同时实现多个 trait。第一眼看到的 `#[derive(Debug, PartialEq, Eq)]` 也会生成 trait 实现。用测试中的 `assert_eq!(raw.parse::<Span>(), Err(ParseSpanError::Overflow))` 来拆解它们。
+
+- `PartialEq` 提供 `==` 和 `!=`。两个 `Result` 先比较变体，同为 `Ok` 时比较两个 `Span`，同为 `Err` 时比较两个错误。即使这条断言预期失败值，两边的成功类型也必须能比较。
+- `Debug` 让断言失败时可以用 `{:?}` 展示双方的值。命令行里的 `{span}` 则使用手写的 `Display`。
+- [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html) 没有增加方法，它还要求自反性，即每个值都与自身相等。`u64` 满足这个条件。相反，`f64::NAN` 和自身比较都不相等，所以 `f64` 支持 `PartialEq`，却没有实现 `Eq`。
+
+<a id="orphan"></a>
+
+### 为什么这个实现写在库里？
+
+`Span` 是本库定义的新类型，所以本库可以为它实现来自标准库的 `Display`。观察下面两个简化声明。第一个只给已有类型起别名，第二个真正声明了本地类型。两段都试图把存储的整数显示为毫秒。
+
+```compile_fail,E0117
+use std::fmt;
+type Millis = u64;
+impl fmt::Display for Millis { // E0117，别名仍代表标准库已有的 u64
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}ms")
+    }
+}
+```
+
+```rust
+use std::fmt;
+struct Millis(u64);
+impl fmt::Display for Millis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}ms", self.0)
+    }
+}
+assert_eq!(Millis(90).to_string(), "90ms");
+```
+
+这就是[孤儿规则](https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules)在这里的作用。对 `Display` 这种没有其他类型实参的外部 trait，当前 crate 需要自己的类型。即使 `main.rs` 和 `lib.rs` 在同一个包里，它们也各自编译成独立的 crate。命令行可以使用库里的实现，不能在自己的 crate 里重新为库的 `Span` 定义 `Display`。
+
+### parse 的返回类型从哪里来？
 
 把 `raw.parse::<Span>()` 拆开。`raw` 是 `&str`，方法 `parse` 由 `str` 提供。表达式位置的 `::<Span>` 指定泛型实参，选中了这一次要得到的类型。也可让上下文推断。下面用同样实现了 `FromStr` 的标准库类型对照。
 
@@ -68,5 +103,11 @@ assert_eq!(b, c);
 `f: &mut Formatter<'_>` 中外层 `&mut` 让当前实现可以独占地向格式化器写入。`Formatter` 自己还带有生命周期参数，`'_` 让编译器推断它。两层借用各自有作用。`write!` 在这里直接写入 `f`，不用先为每段创建 `String`。`fmt::Result` 是 `Result<(), fmt::Error>`，表示向目标写入能否完成。解析错误早在构造 `Span` 时就已处理。
 
 回到入口，`writeln!` 向标准输出写入，可能得到 `io::Error`。`if let Err(error) = …` 只处理写入失败的情况。`ExitCode` 将结果交给进程调用者。若调用方希望得到拥有文本的字符串，`Display` 还会通过标准库提供的通用实现带来 `.to_string()`。同一个显示规则由此服务两种输出目标。
+
+### 入口和测试怎样区分两类失败？
+
+`arg.as_deref()` 把 `Option<OsString>` 变成 `Option<&OsStr>`，这一步只借用。再调用 `to_str()` 验证编码，成功才得到 `&str`。`arg` 留在外层保存原始参数，这和 [02 查询词的借用](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#cli) 相同。`(Some(raw), None)` 同时检查参数存在且没有多余参数。
+
+在 [集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/tests/cli.rs) 里，`"1h"` 有两种观察方式。直接调用 `parse` 可以断言错误变体携带 `"h"`。把它传给命令行，还要检查 `eprintln!` 把诊断送到了标准错误，`ExitCode::FAILURE` 让父进程看到了失败状态，标准输出没有混入任何消息。
 
 核对 [str::parse](https://doc.rust-lang.org/std/primitive.str.html#method.parse)、[FromStr](https://doc.rust-lang.org/std/str/trait.FromStr.html)、[关联类型](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types)、[checked_mul](https://doc.rust-lang.org/std/primitive.u64.html#method.checked_mul) 和 [Display](https://doc.rust-lang.org/std/fmt/trait.Display.html)。
