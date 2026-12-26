@@ -14,4 +14,6 @@
 {{#include ../projects/03-spanfmt/src/main.rs}}
 ```
 
+{{#include links.md}}
+
 {{#include ../projects/03-spanfmt/GUIDE.md}}

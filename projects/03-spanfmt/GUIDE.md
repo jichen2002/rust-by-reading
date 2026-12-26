@@ -1,5 +1,7 @@
 ## 从一次 90s 走到 1m 30s
 
+**相关路线**　[错误与短路][r-errors] · [泛型与关联类型][r-types] · [符号与库速查][lookup]
+
 在 [入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/src/main.rs) 中搜索 `raw.parse::<Span>()` 和 `"{span}"`。两处都没写换算公式。沿着这两处的类型去 [库](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/src/lib.rs) 里找实现，就能看见标准库是如何使用自定义类型的。
 
 <a id="parse"></a><a id="p03-parse"></a>
@@ -19,6 +21,8 @@ Go 读者熟悉通过方法集满足接口。这里的普通 trait 需要编译�
 - `PartialEq` 提供 `==` 和 `!=`。两个 `Result` 先比较变体，同为 `Ok` 时比较两个 `Span`，同为 `Err` 时比较两个错误。即使这条断言预期失败值，两边的成功类型也必须能比较。
 - `Debug` 让断言失败时可以用 `{:?}` 展示双方的值。命令行里的 `{span}` 则使用手写的 `Display`。
 - [`Eq`](https://doc.rust-lang.org/std/cmp/trait.Eq.html) 没有增加方法，它还要求自反性，即每个值都与自身相等。`u64` 满足这个条件。相反，`f64::NAN` 和自身比较都不相等，所以 `f64` 支持 `PartialEq`，却没有实现 `Eq`。
+
+**接着读**　[05 · 谁生成解析代码，谁在运行时读数据][p05-derive]
 
 <a id="orphan"></a>
 
@@ -49,6 +53,8 @@ assert_eq!(Millis(90).to_string(), "90ms");
 
 这就是[孤儿规则](https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules)在这里的作用。对 `Display` 这种没有其他类型实参的外部 trait，当前 crate 需要自己的类型。即使 `main.rs` 和 `lib.rs` 在同一个包里，它们也各自编译成独立的 crate。命令行可以使用库里的实现，不能在自己的 crate 里重新为库的 `Span` 定义 `Display`。
 
+**接着读**　[12 · 谁选择请求类型，谁决定响应类型][p12-associated]
+
 <a id="inference"></a>
 
 ### parse 的返回类型从哪里来？
@@ -76,6 +82,8 @@ assert_eq!(b, c);
 
 调用者可以换目标类型，不能单独为同一份实现换一个错误类型。`Self` 是类型名，`self` 是当前接收者的值。`from_str` 还没有现成的时长，所以它是接收输入文本的关联函数。`as_millis(&self)` 则借用一个已经构造好的时长，等价于把接收者写成 `self: &Self`。
 
+**接着读**　[04 · 参数和返回位置的 `impl Trait`][p04-generic] · [05 · 从上下文推断 JSON 的目标类型][p05-parse] · [11 · 上游类型怎样决定 `first` 的返回值][p11-first] · [11 · 上下游的 `Item` 有何不同][p11-item]
+
 <a id="error"></a>
 
 ## 2　解析、换算与失败路径
@@ -96,6 +104,10 @@ assert_eq!(b, c);
 
 `enum` 每次只处在一个变体中。`MissingNumber` 和 `Overflow` 无需额外数据，`UnknownUnit(String)` 携带一个字符串。错误的 `fmt` 按变体穷尽匹配，新增变体时编译器会提醒此处缺少选择。匹配 `&self` 时，`Self::UnknownUnit(unit)` 中的 `unit` 会按引用绑定，不会从借来的错误里夺走字符串。`{unit:?}` 使用 `Debug`，会把空单位显示成可见的 `""`。
 
+**回看**　[01 · 读入 UTF-8，失败时从 `main` 返回][p01-input]
+
+**接着读**　[04 · 空串为什么通过 `all` 却无法解析][p04-args] · [05 · 首错即停、保留错误或跳过坏行][p05-collect]
+
 <a id="display"></a>
 
 ## 3　显示已有的值
@@ -106,12 +118,29 @@ assert_eq!(b, c);
 
 回到入口，`writeln!` 向标准输出写入，可能得到 `io::Error`。`if let Err(error) = …` 只处理写入失败的情况。`ExitCode` 将结果交给进程调用者。若调用方希望得到拥有文本的字符串，`Display` 还会通过标准库提供的通用实现带来 `.to_string()`。同一个显示规则由此服务两种输出目标。
 
+**回看**　[01 · `writeln!` 把值写到哪里][p01-output]
+
 <a id="cli-result"></a>
 
 ### 入口和测试怎样区分两类失败？
 
-`arg.as_deref()` 把 `Option<OsString>` 变成 `Option<&OsStr>`，这一步只借用。再调用 `to_str()` 验证编码，成功才得到 `&str`。`arg` 留在外层保存原始参数，这和 [02 查询词的借用](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#cli) 相同。`(Some(raw), None)` 同时检查参数存在且没有多余参数。
+`arg.as_deref()` 把 `Option<OsString>` 变成 `Option<&OsStr>`，这一步只借用。再调用 `to_str()` 验证编码，成功才得到 `&str`。`arg` 留在外层保存原始参数，这和 [02 查询词的借用][p02-cli] 相同。`(Some(raw), None)` 同时检查参数存在且没有多余参数。
 
 在 [集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/tests/cli.rs) 里，`"1h"` 有两种观察方式。直接调用 `parse` 可以断言错误变体携带 `"h"`。把它传给命令行，还要检查 `eprintln!` 把诊断送到了标准错误，`ExitCode::FAILURE` 让父进程看到了失败状态，标准输出没有混入任何消息。
 
 核对 [str::parse](https://doc.rust-lang.org/std/primitive.str.html#method.parse)、[FromStr](https://doc.rust-lang.org/std/str/trait.FromStr.html)、[关联类型](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types)、[checked_mul](https://doc.rust-lang.org/std/primitive.u64.html#method.checked_mul) 和 [Display](https://doc.rust-lang.org/std/fmt/trait.Display.html)。
+
+[lookup]: ../../READING.md#lookup
+[p01-input]: ../01-textstat/GUIDE.md#input
+[p01-output]: ../01-textstat/GUIDE.md#output
+[p02-cli]: ../02-minigrep/GUIDE.md#cli
+[p04-args]: ../04-tail/GUIDE.md#args
+[p04-generic]: ../04-tail/GUIDE.md#generic
+[p05-collect]: ../05-slowlog/GUIDE.md#collect
+[p05-derive]: ../05-slowlog/GUIDE.md#derive
+[p05-parse]: ../05-slowlog/GUIDE.md#parse
+[p11-first]: ../11-iterkit/GUIDE.md#first
+[p11-item]: ../11-iterkit/GUIDE.md#item
+[p12-associated]: ../12-middleware/GUIDE.md#associated
+[r-errors]: ../../READING.md#r-errors
+[r-types]: ../../READING.md#r-types

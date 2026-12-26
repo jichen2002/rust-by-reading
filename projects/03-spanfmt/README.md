@@ -2,6 +2,8 @@
 
 把一个非负整数和单位转换成便于阅读的时长。只依赖标准库。[调用处](src/main.rs) · [类型与实现](src/lib.rs) · [沿着 90s 读](GUIDE.md) · [测试](tests/cli.rs)
 
+**跨篇阅读**　[错误与短路](../../READING.md#r-errors) · [泛型与关联类型](../../READING.md#r-types) · [知识速查](../../READING.md#lookup)
+
 ## 运行
 
 在仓库根目录执行以下命令。
@@ -37,6 +39,6 @@ cargo run -q -p spanfmt -- 90s
 
 ## 阅读入口
 
-1. [为什么能调 parse](GUIDE.md#parse)　先看调用者选择的类型，再区分固有方法与 trait 实现。
+1. [为什么能调 parse](GUIDE.md#parse)　先看调用者选择的类型，再区分固有方法与 trait 实现。沿[返回类型的推断](GUIDE.md#inference)找出 `Self::Err`。
 2. [失败时拿到什么](GUIDE.md#error)　比较有数据和没有数据的枚举变体。
 3. [一行输出怎么拼出来](GUIDE.md#display)　观察 `&self`、`&mut Formatter<'_>` 和两次 `write!`。
