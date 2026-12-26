@@ -22,7 +22,7 @@
 
 为什么多了一层 `Pin`？异步函数挂起时会保存下一轮还要使用的局部状态，其中可能包含指向自身其他字段的借用。普通指针允许调用者把目标换出移走。固定指针配合 `!Unpin` 类型的规则，约束安全接口不能随意挪走目标。在这里跨线程移动的是 `Pin<Box<…>>` 句柄。是否允许跨线程由 `Send` 决定，与是否固定是两条不同的约束。
 
-对照 06 · pargrep。那里的 `FnOnce` 任务一旦开始就运行到返回。这里同一次计算可能多次返回 `Pending`，执行器需要把还没完成的 Future 保存好，等下一次通知。
+对照 [06 中的线程池任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/GUIDE.md#job)。那里工作线程取出的 `FnOnce` 闭包只调用一次。这里同一次计算可能多次返回 `Pending`，执行器需要把还没完成的 Future 保存好，等下一次通知。
 
 <a id="poll"></a>
 
@@ -58,7 +58,55 @@ assert_eq!(job.as_mut().poll(&mut cx), Poll::Ready(496));
 
 这里最容易遗漏的顺序发生在第一轮。`YieldOnce` 先调用 `wake_by_ref`，执行器随后才知道这一轮返回了 `Pending`。如果唤醒时直接把任务塞回队列，别的线程可能提前取到正在运行的任务。如果发现任务还在运行就丢弃唤醒，随后又会永远等不到下一次机会。
 
-`Ticket` 实现标准库的 `Wake`，`Waker::from(Arc::new(ticket))` 把它转成能交给 Future 的唤醒句柄。按值调用 `wake` 会消耗这份句柄，`wake_by_ref` 则借用它。两条路径都通过 `Weak<Shared>` 找到调度器，再处理这个任务 ID 的状态。
+先看 [`worker` 构造通知句柄的两步](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/src/lib.rs)。`Arc::new(Ticket { … })` 的返回值已经是 `Arc<Ticket>`。下一行 `Waker::from(ticket)` 直接取走这份句柄，因为 `Ticket` 实现了标准库的 `Wake`。再由 `Context::from_waker(&waker)` 把它借给本轮轮询。
+
+[19 的执行器](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/GUIDE.md#wake) 还要在槽位里保留句柄，所以传给 `Waker::from` 的是 `Arc::clone(ticket)`。克隆后得到另一个指向同一对象的 `Arc<Ticket>`，类型没有多一层。
+
+#### 多包一层 Arc 会怎样？
+
+下面把调度器简化成一条标准库通道。`Ticket` 的第一个字段 `self.0` 是发送端，`wake` 发送任务编号 7。接收端 `rx` 读到 7，就能确认 `Waker` 确实调用了这个实现。
+
+```rust
+use std::sync::{Arc, mpsc};
+use std::task::{Wake, Waker};
+
+struct Ticket(mpsc::Sender<usize>);
+impl Wake for Ticket {
+    fn wake(self: Arc<Self>) {
+        self.0.send(7).unwrap();
+    }
+}
+
+let (tx, rx) = mpsc::channel();
+let ticket = Arc::new(Ticket(tx));
+let waker = Waker::from(ticket);
+waker.wake();
+assert_eq!(rx.recv(), Ok(7));
+```
+
+只改转换那一行。`Waker` 可以从 `Arc<W>` 构造，要求 `W: Wake + Send + Sync + 'static`。现在 `W` 被推断成了 `Arc<Ticket>`，而我们只给 `Ticket` 实现了 `Wake`，因此编译器报告 E0277。
+
+```compile_fail,E0277
+use std::sync::{Arc, mpsc};
+use std::task::{Wake, Waker};
+
+struct Ticket(mpsc::Sender<usize>);
+impl Wake for Ticket {
+    fn wake(self: Arc<Self>) {
+        self.0.send(7).unwrap();
+    }
+}
+
+let (tx, rx) = mpsc::channel();
+let ticket = Arc::new(Ticket(tx));
+let waker = Waker::from(Arc::new(ticket)); // 得到 Arc<Arc<Ticket>>，内层类型不满足 Wake
+waker.wake();
+assert_eq!(rx.recv(), Ok(7));
+```
+
+#### 唤醒时任务在哪个状态？
+
+回到实际的 `Ticket`。按值调用 `wake` 会消耗这份句柄，`wake_by_ref` 则借用它。两条路径都尝试通过 `Weak<Shared>` 找到调度器，再处理这个任务 ID 的状态。
 
 | 当前状态 | Future 归谁持有 | 收到唤醒 | 下一步 |
 |---|---|---|---|
@@ -93,7 +141,7 @@ assert_eq!(job.as_mut().poll(&mut cx), Poll::Ready(496));
 `main` 的 `replies` 保存批次名和接收端。按输入顺序调用 `recv` 可以得到稳定的输出顺序，这个阻塞发生在主线程。工作线程中的 `poll` 应尽快返回，等待外部 IO 时应登记唤醒句柄并交出执行机会。此例没有提供 IO 驱动，`YieldOnce` 的自唤醒只用于观察调度。
 
 - **正常完成。** 外层异步块先发送结果，再返回 `Ready(())`。执行器移除任务表项。即使主线程提前放弃接收，结果发送失败也只会丢弃该值。
-- **轮询 panic。** 在使用栈展开的构建中，`catch_unwind` 捕获本次轮询的异常。`AssertUnwindSafe` 表达本实现的选择，出错的 Future 直接丢弃，绝不会从中间状态继续执行。结果发送端随之释放，接收者得到断开错误。panic 钩子仍可能输出诊断。这里不保证处理析构函数再次 panic、进程中止或永不返回的代码。
+- **轮询 panic。** 在使用栈展开的构建中，`catch_unwind` 捕获本次轮询的异常。`AssertUnwindSafe` 表达本实现的选择，出错的 Future 直接丢弃，绝不会从中间状态继续执行。例如用户 Future 在 `future.await` 中 panic，外层异步块没能发送结果。这里要分开看两个信号。发送端被释放、通道内没有结果时，`recv` 报告断开。工作线程则在捕获 panic 后重新加锁，在正常运行时移除任务表项，在关闭时由关闭流程清空任务表。接收端仅凭断开错误无法判断表项何时被移除。panic 钩子仍可能输出诊断。这里不保证处理析构函数再次 panic、进程中止或永不返回的代码。
 - **执行器关闭。** `Drop` 先持锁写入 `closing`，用 `std::mem::take` 把任务表替换为空表，再释放锁并通知所有线程。已经排队或挂起的 Future 在锁外析构，避免其析构逻辑再次唤醒任务时卡住。已经领取的任务允许执行完本轮，可能仍送出结果。线程发现关闭标志后不再领取下一项，所有者通过 `join` 等它们退出。
 
 如果一个 Future 保存了自己的 `Waker`，调度器拥有 Future，Future 又通过唤醒句柄指回调度器。`Ticket` 只持有弱引用，避免形成强引用环。关闭过程中若调度器还在，任务表已经清空，遗留通知找不到对应任务。最后一个强引用释放后，`upgrade` 直接返回 `None`。

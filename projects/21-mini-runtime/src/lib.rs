@@ -187,6 +187,7 @@ fn worker(index: usize, shared: Arc<Shared>) {
             id,
             shared: Arc::downgrade(&shared),
         });
+        // ticket 已是 Arc<Ticket>。这里直接移交句柄，本轮不用另外保留一份。
         let waker = Waker::from(ticket);
         let mut cx = Context::from_waker(&waker);
         // 只在展开模式捕获本次 poll 的 panic。出错的 Future 会被丢弃，绝不再次轮询。
