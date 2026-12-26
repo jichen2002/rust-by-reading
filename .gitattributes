@@ -1,0 +1,2 @@
+# 示例的预期字节数包含换行符，跨平台检出时也要保持 LF。
+projects/*/fixtures/*.txt text eol=lf

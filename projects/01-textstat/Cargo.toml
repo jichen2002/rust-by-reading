@@ -1,0 +1,8 @@
+[package]
+name = "textstat"
+version = "0.1.0"
+# .workspace = true 表示读取根 Cargo.toml 中 [workspace.package] 的对应设置。
+edition.workspace = true
+publish.workspace = true
+
+# 第一课只用 Rust 标准库，无须声明第三方依赖。

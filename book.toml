@@ -1,0 +1,14 @@
+[book]
+title = "读项目学 Rust"
+language = "zh-CN"
+src = "book"
+
+[build]
+build-dir = "target/book"
+create-missing = false
+
+[rust]
+edition = "2024"
+
+[output.html]
+git-repository-url = "https://github.com/jichen2002/rust-by-reading"
