@@ -22,6 +22,7 @@ members = [
     "projects/18-rust-ffi",
     "projects/19-mini-executor",
     "projects/20-mini-reactor",
+    "projects/21-mini-runtime",
 ]
 resolver = "3"
 
