@@ -3,6 +3,7 @@
 members = [
     "projects/01-textstat",
     "projects/02-minigrep",
+    "projects/03-spanfmt",
 ]
 resolver = "3"
 

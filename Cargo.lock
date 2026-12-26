@@ -7,5 +7,9 @@ name = "minigrep"
 version = "0.1.0"
 
 [[package]]
+name = "spanfmt"
+version = "0.1.0"
+
+[[package]]
 name = "textstat"
 version = "0.1.0"

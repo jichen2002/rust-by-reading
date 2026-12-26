@@ -1,0 +1,7 @@
+[package]
+name = "spanfmt"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# FromStr、Display 和 Error 都由标准库定义。这里演示如何为自己的类型实现它们。
