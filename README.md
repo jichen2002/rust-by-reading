@@ -29,6 +29,7 @@
 | [14 · derive-builder](projects/14-derive-builder/) | 派生 Builder | [导读](projects/14-derive-builder/GUIDE.md) · [源码](projects/14-derive-builder/src/) | [调用](projects/14-derive-builder/GUIDE.md#call) · [TokenStream](projects/14-derive-builder/GUIDE.md#tokens) · [泛型](projects/14-derive-builder/GUIDE.md#generics) · [展开](projects/14-derive-builder/GUIDE.md#expanded) |
 | [15 · mini-vec](projects/15-mini-vec/) | 手写动态数组 | [导读](projects/15-mini-vec/GUIDE.md) · [源码](projects/15-mini-vec/src/) | [初始化](projects/15-mini-vec/GUIDE.md#invariant) · [内存布局](projects/15-mini-vec/GUIDE.md#allocation) · [裸指针](projects/15-mini-vec/GUIDE.md#unsafe) · [析构](projects/15-mini-vec/GUIDE.md#drop) |
 | [16 · object-pool](projects/16-object-pool/) | 对象池与守卫 | [导读](projects/16-object-pool/GUIDE.md) · [源码](projects/16-object-pool/src/) | [对象池](projects/16-object-pool/GUIDE.md#checkout) · [生命周期](projects/16-object-pool/GUIDE.md#lifetime) · [Deref](projects/16-object-pool/GUIDE.md#deref) · [Drop](projects/16-object-pool/GUIDE.md#drop) |
+| [17 · bounded-queue](projects/17-bounded-queue/) | 并发有界队列 | [导读](projects/17-bounded-queue/GUIDE.md) · [源码](projects/17-bounded-queue/src/) | [条件变量](projects/17-bounded-queue/GUIDE.md#wait) · [排空与关闭](projects/17-bounded-queue/GUIDE.md#close) · [Send 与 Sync](projects/17-bounded-queue/GUIDE.md#send) · [内存序](projects/17-bounded-queue/GUIDE.md#ordering) |
 
 ## 从一个问题开始
 

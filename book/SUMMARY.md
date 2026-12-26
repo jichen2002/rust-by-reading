@@ -19,3 +19,4 @@
 - [derive-builder · 让编译器生成构造器](14-derive-builder.md)
 - [mini-vec · 管理一段连续内存](15-mini-vec.md)
 - [object-pool · 借出对象，离开时归还](16-object-pool.md)
+- [bounded-queue · 有界队列怎样协调生产与消费](17-bounded-queue.md)

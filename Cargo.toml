@@ -18,6 +18,7 @@ members = [
     "projects/14-derive-builder/builder-macro",
     "projects/15-mini-vec",
     "projects/16-object-pool",
+    "projects/17-bounded-queue",
 ]
 resolver = "3"
 
