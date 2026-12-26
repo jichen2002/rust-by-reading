@@ -11,6 +11,8 @@ use std::io::{self, Write};
 ///
 /// text 只在统计期间被借用。返回的三个数独立于原文，调用者可以随后释放它。
 fn count(text: &str) -> (usize, usize, usize) {
+    // fn 的参数写成 名字: 类型。&str 借用一段 UTF-8 文本，usize 是用于长度的无符号整数。
+    // let 根据右侧推断出 lines: usize，默认不能重新赋值。
     // lines() 借用原文，逐个产生行切片。Iterator::count 取走的是迭代器。
     // 最后一行即使没有换行符也会计入，末尾的换行符不会再造出一个空行。
     let lines = text.lines().count();
@@ -25,6 +27,7 @@ fn count(text: &str) -> (usize, usize, usize) {
 
 /// 成功时返回 `Ok(())`。标准输入读取失败、文本不是 UTF-8 或输出写入失败时返回 IO 错误。
 fn main() -> io::Result<()> {
+    // io::Result<()> 是 Result<(), io::Error> 的简写。Ok(()) 表示成功且无需交回数据。
     // stdin() 提供输入句柄。read_to_string 成功时，? 取出拥有文本的 String。
     // 如果读取失败或输入不是有效 UTF-8，? 让 main 提前返回 Err，跳过统计。
     let input = io::read_to_string(io::stdin())?;

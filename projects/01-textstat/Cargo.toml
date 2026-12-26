@@ -2,6 +2,8 @@
 name = "textstat"
 version = "0.1.0"
 # .workspace = true 表示读取根 Cargo.toml 中 [workspace.package] 的对应设置。
+# edition 决定本包采用哪一版语言规则，这里继承 2024。publish 继承 false，
+# 表示不向包注册表发布，仍然可以在工作区里构建和运行。
 edition.workspace = true
 publish.workspace = true
 
