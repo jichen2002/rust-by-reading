@@ -1,10 +1,12 @@
 ## 一个任务说“稍后再来”，谁负责记住它？
 
-从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/main.rs) 的 `executor.spawn(async move { … })` 开始。这里的 `spawn` 是本项目的普通方法，只把任务放入向量。读完输入后，`executor.run()` 才在当前线程轮询它们。与 Tokio 同名函数在提交后便可独立调度的语义有区别。
+从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/main.rs) 的 `executor.spawn(async move { … })` 开始。这里的 `spawn` 是本项目的普通方法，只把任务放入向量。读完输入后，`executor.run()` 才在当前线程轮询它们。[07 中 Tokio 的 `spawn`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#tasks) 提交后就可以由运行时独立调度。这里如果第二行格式错误，`parse(&line, i + 1)?` 会提前退出 `main`，第一份任务连第一页也没打印。
 
 <a id="yield-once"></a>
 
 ### 1　先跟随 draft 的第一页
+
+输入 `draft 3` 经 `parse` 得到 `(&str, u16)`。`name` 指向当前行，`to_owned()` 复制出一个 `String` 供异步块持有，`pages` 则是可以直接复制的整数。`#[derive(Default)]` 让 `Executor::default()` 从空任务向量开始，`YieldOnce::default()` 从 `yielded == false` 开始。两次派生都按字段类型调用 `Default::default()`。
 
 `for page in 1..=pages` 包含最后一页。第一页的输出记录已放入向量，执行到 `YieldOnce::default().await` 时，编译器生成的外层 Future 会去轮询这个手写的小 Future。
 
@@ -72,6 +74,39 @@ assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
 4. `slots[id]` 中的 `Some((task, ticket))` 表示任务还在。执行器先清除排队标记，再轮询。顺序若反过来，`YieldOnce` 在轮询期间发出的通知会误以为自己还在队列里，于是没有下一次轮询。
 5. `Ready` 令槽位变成 `None`。保留下标可以让旧的 Waker 安全失效，`let Some(…) = … else { continue; };` 直接跳过过期编号。最后一个任务完成就退出，无须等所有外部 Waker 被释放。
 
+#### 解构时借了两个字段，怎么还能清空槽位？
+
+沿 `let Some((task, ticket)) = &mut slots[id] else { … };` 逐层读。匹配右侧的可变引用时，Rust 会沿引用检查 `Some` 和元组模式，未显式指定绑定方式的字段名在这里也按可变引用绑定。可核对 [Rust Reference 的默认绑定方式](https://doc.rust-lang.org/reference/patterns.html#binding-modes)。
+
+| 位置 | 类型 | 本轮最后一次使用 |
+|---|---|---|
+| `ticket` | `&mut Arc<Ticket>` | `Arc::clone(ticket)` 临时借用句柄，给 `Waker` 一份独立持有的强引用 |
+| `task` | `&mut Task<'a>` | `task.as_mut().poll(&mut context)` 借出固定的可变引用，本次轮询完成后不再使用 |
+
+把元组简化成两个字符串，仍然能看到 [02 的最后使用点](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use)。两份借用都用完就可以清空槽位。
+
+```rust
+let mut slot = Some((String::from("draft"), String::from("ready")));
+let Some((name, state)) = &mut slot else { unreachable!() };
+state.push('!');
+assert_eq!(name, "draft");
+slot = None;
+assert!(slot.is_none());
+```
+
+只把读取 `name` 的断言移到清空之后。`None` 会替换并销毁原来的元组，编译器拒绝覆盖仍被借用的槽位。
+
+```compile_fail,E0506
+let mut slot = Some((String::from("draft"), String::from("ready")));
+let Some((name, state)) = &mut slot else { unreachable!() };
+state.push('!');
+slot = None; // E0506，后面还要使用第一个字段的借用
+assert_eq!(name, "draft");
+assert!(slot.is_none());
+```
+
+两个例子都直接构造了 `Some`，所以用 `unreachable!()` 标记不应到达的分支。如果真走到这里，宏会触发 panic。真实执行器会收到旧通知，遇到 `None` 就执行 `continue`，继续取编号。
+
 `Pending` 不会自动重新入队。这里的每次自唤醒对应实际的一页进展。等待网络时，若每次返回 `Pending` 都立刻自唤醒，却没有新数据，就会形成忙等。下一篇用 OS 事件来决定何时通知。
 
 <a id="local"></a>
@@ -80,7 +115,7 @@ assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
 
 `async move` 按值捕获名字和页数，也按值捕获 `output: &RefCell<Vec<String>>` 这份引用。引用指向 `main` 中的 `printed`，因此任务无需 `'static`。`run(self)` 在返回前消耗执行器并释放任务，后续才能用 `printed.into_inner()` 取走向量。
 
-`RefCell::borrow_mut()` 在运行时检查是否存在冲突借用，返回守卫。`output.borrow_mut().push(…)` 的临时守卫在语句末尾释放。若把守卫保存到下一次 `.await` 之后，另一任务就可能在此期间借用失败并 panic。单线程也要关心暂停点。
+和 [10 中的目录节点](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow) 一样，`RefCell::borrow_mut()` 在运行时检查是否存在冲突借用，返回守卫。`output.borrow_mut().push(…)` 的临时守卫在语句末尾释放。若把守卫保存到下一次 `.await` 之后，另一任务就可能在此期间借用失败并 panic。单线程也要关心暂停点。
 
 `Executor::spawn` 没有 `Send` 约束。测试 `another_thread_can_wake_a_local_future` 把克隆出的 `Waker` 交给另一个线程，真正的 Future 和它借用的 `Cell` 仍然由原线程轮询。把通知发回来和把任务本身搬过去是两件独立的事。
 
