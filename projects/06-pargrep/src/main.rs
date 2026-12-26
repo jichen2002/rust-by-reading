@@ -57,6 +57,7 @@ fn write_reports(
             .map_err(|_| io::Error::other("工作线程未返回报告"))?;
         match hits {
             Ok(lines) => {
+                // 按值遍历 Vec<Hit>，每轮用结构体模式把字段移到局部变量，text 是 String。
                 for Hit { number, text } in lines {
                     writeln!(out, "{}:{number}:{text}", path.display())?;
                 }
@@ -92,6 +93,8 @@ fn main() -> io::Result<ExitCode> {
         .map_err(|_| usage())?;
     // Arc<str> 让多个任务共同拥有一份只读文本。这里把命令行借用转换为独立的存储。
     let query: Arc<str> = Arc::from(query.to_str().ok_or_else(usage)?);
+    // map 接收函数项 PathBuf::from，把剩余的 OsString 逐个转为拥有路径的 PathBuf。
+    // collect 消费迭代器，目标类型从左边的 Vec<PathBuf> 得到。
     let paths: Vec<PathBuf> = args.map(PathBuf::from).collect();
     if paths.is_empty() {
         return Err(usage());
@@ -124,6 +127,7 @@ mod tests {
     /// 用明确的发送顺序模拟第二个文件先完成，无须依赖两个文件的读取速度。
     #[test]
     fn output_follows_input_order_even_when_reports_arrive_in_reverse() {
+        // 各建一条只传 Report 的通道。发送先后由下面两次 send 固定，输出顺序由 vec![a, b] 决定。
         let (first, a) = mpsc::channel();
         let (second, b) = mpsc::channel();
         let report = |name: &str| Report {
@@ -149,6 +153,7 @@ mod tests {
         let (sender, reply) = mpsc::channel();
         drop(sender);
         // 发送方直接消失，连一份含错误的报告都没有。调用方应收到外层 Err。
+        // io::sink() 返回丢弃所写字节的 Write 实现，让测试只关注错误返回值。
         let error = write_reports(vec![reply], io::sink(), io::sink()).unwrap_err();
         assert!(error.to_string().contains("工作线程未返回报告"));
     }

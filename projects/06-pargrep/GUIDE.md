@@ -23,6 +23,29 @@ projects/06-pargrep/fixtures/db.txt:1:ERROR connection refused
 | `worker` 调用 `job()` | 一条工作线程拿到任务，调用 `search` | 读文件时可能等待磁盘 |
 | `write_reports` | 主线程按提交顺序从各自的结果通道拿到报告 | 第一份未到就等待，第二份可以先留在通道里 |
 
+<a id="ranges"></a>
+
+### 从线程数到线程句柄，三个范围怎么读？
+
+入口先把线程数从 `OsString` 解析为 `usize`。和 [04 的参数解析](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#args) 一样，`ok_or_else(usage)` 处理无法借成文本的情况，`map_err(|_| usage())` 处理数字解析失败。数字能表示也不代表适合创建线程。以 `size = 2` 为例，在 [pool.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 里依次会看到以下写法。
+
+| 写法 | 选择范围 | 对线程池的作用 |
+|---|---|---|
+| `(1..=64).contains(&size)` | 从 1 到 64，包含 64 | 2 在允许范围内，取反后不会进入报错分支 |
+| `for _ in 0..size` | 0 和 1，右端 2 不计入 | 成功时创建两条工作线程，用 `_` 表示不需要编号 |
+| `self.workers.drain(..)` | 两端都省略，选中向量里的全部元素 | 析构时每轮移出一个句柄，按值交给 `join(self)`。循环结束后向量为空 |
+
+最后一行用普通向量也能看出差别。`iter` 只借出元素，`drain` 则在可变借用原向量期间移出元素。下面特意选用不能隐式复制的 `String`。
+
+```rust
+let mut workers = vec![String::from("A"), String::from("B")];
+let first: &String = workers.iter().next().unwrap();
+assert_eq!(first, "A");
+let names: Vec<String> = workers.drain(..).collect();
+assert_eq!(names, ["A", "B"]);
+assert!(workers.is_empty());
+```
+
 <a id="tasks"></a>
 
 ### 1. 闭包创建时带走了哪些数据？
@@ -273,6 +296,10 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 `thread::Builder::spawn` 创建线程失败时会返回错误。`ThreadPool::new` 先构造 `pool`，每成功启动一条线程就把句柄放进去。因此即使创建到一半就被 `?` 打断，已创建的线程也会由同一个析构流程回收。
 
 这套关闭方式有边界。输出失败时已提交的工作仍会继续，若某次读取一直不结束，`join` 也会一直等待。线程因为 panic 退出时，析构函数会忽略这次 `join` 的错误，继续等待其余线程。这个小型线程池没有补充工作线程或重试任务的机制。普通文件 IO 错误通过 `Result` 传递，不需要靠 panic 退出。
+
+### 两条测试通道分别证明什么？
+
+[线程池单测](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 里的 `started.send(thread::current().id())` 把当前线程的 `ThreadId` 发给测试端。收到它之后，测试知道第一项已经开始，还没有放行。另一条通道传的是 `()`，因为 `release.send(())` 只需要让 `gate.recv()` 能返回，无须携带业务数据。`recv_timeout` 为异常等待设置上限，正常路径依靠消息决定先后。最后一项测试在 `drop(pool)` 返回后使用 `try_recv`，要求结果此时已经就绪。若改用阻塞的 `recv`，即使析构没有等线程做完，测试也可能因为额外等待而通过。
 
 ### 核对依据
 

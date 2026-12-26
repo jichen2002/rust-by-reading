@@ -24,6 +24,7 @@ pub(super) struct ThreadPool {
 impl ThreadPool {
     /// 启动指定数量的工作线程。限制 1 至 64 条，避免没有消费者或误开大量线程。
     pub(super) fn new(size: usize) -> io::Result<Self> {
+        // ..= 包含两端，contains 借用要检查的值。前缀 ! 取反，因此 0 和 65 都会被拒绝。
         if !(1..=64).contains(&size) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -38,6 +39,7 @@ impl ThreadPool {
             sender: Some(sender),
             workers: Vec::new(),
         };
+        // .. 不含右端点。循环执行 size 次，模式 _ 略过每轮编号。
         for _ in 0..size {
             let queue = Arc::clone(&queue);
             // Builder::spawn 允许用 ? 处理系统创建线程失败的情况。
@@ -49,13 +51,14 @@ impl ThreadPool {
     }
 
     /// 接受一个不带参数、返回 T 的任务。入队失败时返回错误，成功时返回专属接收端。
-    /// 接收端提前释放时，任务仍会运行，没人接收的结果随即丢弃。
+    /// 提前释放结果接收端不会撤回已入队的任务。工作线程正常运行时仍执行它并丢弃无人接收的结果。
     pub(super) fn submit<F, T>(&self, task: F) -> io::Result<mpsc::Receiver<T>>
     where
         // F 送去工作线程，T 从工作线程送回来。二者分别要满足跨线程和生命周期约束。
         F: FnOnce() -> T + Send + 'static,
         T: Send + 'static,
     {
+        // 这里是结果通道，元素为 T。上面线程池共享的那条任务通道传的是 Job。
         let (reply, receiver) = mpsc::channel();
         // 外层闭包的返回值恒为 ()。内层 task 的 T 只经过各自的结果通道。
         let job: Job = Box::new(move || {
@@ -64,6 +67,7 @@ impl ThreadPool {
             let _ = reply.send(value);
         });
         // 只有 Drop 会拿走发送端，正常借用 &self 期间它一定在。
+        // Option::as_ref 借出 Option<&Sender<Job>>，expect 取出引用，发送端仍归池所有。
         let sender = self.sender.as_ref().expect("线程池仍在使用");
         sender
             .send(job)
@@ -92,12 +96,13 @@ fn worker(queue: Queue) {
 }
 
 impl Drop for ThreadPool {
-    /// 停止接收新任务，等所有已入队的工作完成，再释放线程池。
+    /// 关闭任务通道并等待所有工作线程结束。只要工作线程正常执行，退出前会排空队列。
     fn drop(&mut self) {
         // take 把字段替换成 None，drop 函数立刻释放取出的 Option 及其中的发送端。
         // 如果先 join，空闲线程仍会阻塞在 recv 上，双方都无法退出。
         drop(self.sender.take());
-        // join 消耗句柄，drain(..) 逐个移出它们。单纯丢弃句柄不会等待线程。
+        // .. 两端都省略表示完整范围。drain 可变借用向量，交出拥有的句柄供 join 消耗。
+        // 若用 iter()，每项只有 &JoinHandle<()>，不能调用要求取得句柄所有权的 join。
         for handle in self.workers.drain(..) {
             // 若线程 panic，相应的结果通道会断开。析构期间继续等待其余线程。
             let _ = handle.join();
@@ -116,6 +121,7 @@ mod tests {
     #[test]
     fn the_second_worker_can_receive_and_reuse_its_thread_while_the_first_is_busy() {
         let pool = ThreadPool::new(2).unwrap();
+        // started 发送 ThreadId 证明任务已经开始。release 只发送 ()，消息到达本身就是放行信号。
         let (started, ready) = mpsc::channel();
         let (release, gate) = mpsc::channel();
         let first = pool
@@ -124,6 +130,7 @@ mod tests {
                 let _ = gate.recv();
             })
             .unwrap();
+        // recv_timeout 在收到消息、通道断开或达到时限时返回。没有用休眠来假设线程已启动。
         let busy = ready.recv_timeout(LIMIT).unwrap();
 
         // 第一条线程已经进入任务，且未收到放行消息。如果它仍持有队列锁，下面会超时。
