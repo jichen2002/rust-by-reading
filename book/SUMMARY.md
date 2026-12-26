@@ -7,3 +7,4 @@
 - [slowlog · 从 JSON 日志找出最慢请求](05-slowlog.md)
 - [pargrep · 把搜索任务交给工作线程](06-pargrep.md)
 - [httpcheck · 限制同时在途的 HTTP 请求](07-httpcheck.md)
+- [kvserve · 一次写入，重启后还能读到吗？](08-kvserve.md)

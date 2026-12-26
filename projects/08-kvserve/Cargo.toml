@@ -1,0 +1,22 @@
+[package]
+name = "kvserve"
+version = "0.1.0"
+edition.workspace = true
+# 标准库从这一版起提供 File::try_lock，用于拒绝同一个日志的第二个写入者。
+rust-version = "1.89"
+publish.workspace = true
+
+[dependencies]
+# Axum 提供 HTTP 路由、提取器和响应转换。协议只用 HTTP/1。
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# Tokio 驱动网络与任务，sync 提供命令和应答通道，signal 处理退出信号。
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync"] }
+# serde 生成日志记录的读写实现，serde_json 处理实际字节，CRC 检测意外损坏。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+crc32fast = "1"
+
+[dev-dependencies]
+# 测试客户端通过本地 TCP 连接访问实际服务，并为操作设置超时。
+tokio = { version = "1", features = ["io-util", "time"] }
+tempfile = "3"

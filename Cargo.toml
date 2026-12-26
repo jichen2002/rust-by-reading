@@ -8,6 +8,7 @@ members = [
     "projects/05-slowlog",
     "projects/06-pargrep",
     "projects/07-httpcheck",
+    "projects/08-kvserve",
 ]
 resolver = "3"
 

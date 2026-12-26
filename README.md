@@ -2,6 +2,29 @@
 
 面向已经用 C 或 Go 写过程序、想读懂 Rust 源码的读者。每一篇都从一个能独立运行的小程序出发，沿着一份输入走到输出。遇到新的语法，就在使用它的地方解释类型、所有权和执行时机。
 
+每个项目都给出一份输入、精确输出、带中文注释的源码和一条失败路径。**只读即可**。点程序名看它做什么，点「导读」沿着一次执行看变量如何变化，点「源码」直接进入实现。
+
+## 阅读路线与概念索引
+
+| 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
+|---|---|---|---|
+| [01 · textstat](projects/01-textstat/) | 同一份文本，三项统计 | [导读](projects/01-textstat/GUIDE.md) · [源码](projects/01-textstat/src/) | [借用](projects/01-textstat/GUIDE.md#borrow) · [迭代器](projects/01-textstat/GUIDE.md#iter) · [表达式与解构](projects/01-textstat/GUIDE.md#tuple) |
+| [02 · minigrep](projects/02-minigrep/) | `loop`、`iter`、`lazy` 三种行搜索 | [导读](projects/02-minigrep/GUIDE.md) · [源码](projects/02-minigrep/src/) | [生命周期](projects/02-minigrep/GUIDE.md#borrow) · [闭包与 `&&str`](projects/02-minigrep/GUIDE.md#filter) · [惰性求值](projects/02-minigrep/GUIDE.md#lazy) · [作用域正反例](projects/02-minigrep/GUIDE.md#scope) |
+| [03 · spanfmt](projects/03-spanfmt/) | `90s` 规范化为 `1m 30s` | [导读](projects/03-spanfmt/GUIDE.md) · [源码](projects/03-spanfmt/src/) | [trait 与关联类型](projects/03-spanfmt/GUIDE.md#parse) · [穷尽匹配](projects/03-spanfmt/GUIDE.md#error) · [格式化](projects/03-spanfmt/GUIDE.md#display) |
+| [04 · tail](projects/04-tail/) | 从文件或管道保留末尾 N 行 | [导读](projects/04-tail/GUIDE.md) · [源码](projects/04-tail/src/) | [泛型与 where](projects/04-tail/GUIDE.md#generic) · [复用缓冲区](projects/04-tail/GUIDE.md#buffer) · [三种遍历](projects/04-tail/GUIDE.md#iter) |
+| [05 · slowlog](projects/05-slowlog/) | 按路由查询最慢请求 | [导读](projects/05-slowlog/GUIDE.md) · [源码](projects/05-slowlog/src/) | [派生宏](projects/05-slowlog/GUIDE.md#derive) · [错误传播](projects/05-slowlog/GUIDE.md#map) · [查询](projects/05-slowlog/GUIDE.md#query) · [函数式组合](projects/05-slowlog/GUIDE.md#fold) |
+| [06 · pargrep](projects/06-pargrep/) | 用固定数量的线程搜索多个文件 | [导读](projects/06-pargrep/GUIDE.md) · [源码](projects/06-pargrep/src/) | [闭包](projects/06-pargrep/GUIDE.md#capture) · [`'static`](projects/06-pargrep/GUIDE.md#static) · [动态分发](projects/06-pargrep/GUIDE.md#job) · [退出](projects/06-pargrep/GUIDE.md#shutdown) |
+| [07 · httpcheck](projects/07-httpcheck/) | 并发检查 HTTP 服务 | [导读](projects/07-httpcheck/GUIDE.md) · [源码](projects/07-httpcheck/src/) | [Future 与 .await](projects/07-httpcheck/GUIDE.md#future) · [任务](projects/07-httpcheck/GUIDE.md#tasks) · [并发上限](projects/07-httpcheck/GUIDE.md#limit) · [取消](projects/07-httpcheck/GUIDE.md#cancel) |
+| [08 · kvserve](projects/08-kvserve/) | 提供可恢复的 HTTP 键值存储 | [导读](projects/08-kvserve/GUIDE.md) · [源码](projects/08-kvserve/src/) | [所有权](projects/08-kvserve/GUIDE.md#memory) · [日志重放](projects/08-kvserve/GUIDE.md#journal) · [Axum 与通道](projects/08-kvserve/GUIDE.md#http) · [关闭](projects/08-kvserve/GUIDE.md#shutdown) |
+
+## 从一个问题开始
+
+- **既然都用迭代器，哪里发生了惰性求值？** 对照 [02 的三种搜索](projects/02-minigrep/src/lib.rs) 和 [05 的错误传播](projects/05-slowlog/GUIDE.md#map)。先找到谁在取下一项，再看异常时谁会停下来。
+- **为什么同样返回一行，有时只需 `&str`，有时需要 `String`？** [02 借用原文](projects/02-minigrep/GUIDE.md#borrow)，[04 复用旧行缓冲区](projects/04-tail/GUIDE.md#buffer)，[06 把匹配行送回主线程](projects/06-pargrep/GUIDE.md#tasks)。区别在于结果被使用时，谁还持有那段字节。
+- **`impl` 后面跟的是哪一种类型？** 从 [03 的 trait 实现](projects/03-spanfmt/GUIDE.md#parse) 读到 [04 的参数与返回类型](projects/04-tail/GUIDE.md#generic)，再看 [08 的 HTTP 响应](projects/08-kvserve/GUIDE.md#http) 如何统一多个分支。
+- **闭包里看不见的参数从哪里来？** [02 中的 query](projects/02-minigrep/GUIDE.md#filter) 和 [05 中的 self](projects/05-slowlog/GUIDE.md#fold) 都来自外层。继续看 [06 的 move 闭包](projects/06-pargrep/GUIDE.md#capture) 和 [07 的 async move](projects/07-httpcheck/GUIDE.md#tasks)，比较谁持有环境，谁驱动执行。
+- **调用方不再等待，工作还会继续吗？** [07 收回未完成的请求](projects/07-httpcheck/GUIDE.md#cancel) 与 [08 的写入确认](projects/08-kvserve/GUIDE.md#journal) 展示了两种不同的取消语义。
+
 ## 第一篇　textstat
 
 把两行文本 `Rust 语言\nHi\n`（含末尾换行）送进程序，得到 `2 3 15`。为什么两次调用 `.count()` 之后原文仍然可用？第三个数字为什么可以直接读出来？
@@ -16,30 +39,18 @@
 | 为什么省略末尾的分号？`let (a, b, c)` 是什么语法？ | [尾表达式与解构](projects/01-textstat/GUIDE.md#tuple) |
 | `writeln!` 为什么带有感叹号，为什么要导入 `Write`？ | [写出结果](projects/01-textstat/GUIDE.md#output) |
 
-## 运行与阅读
+## 本地运行与连续阅读
 
-在 GitHub 上可以直接阅读全部内容。本地运行需要支持 Rust 2024 edition 的稳定版 Rust。以下命令从仓库根目录执行。
+本仓库使用 Rust 2024 edition。建议使用新版稳定工具链。完整工作区至少需要 Rust 1.89，最后一篇使用了 `File::try_lock`。以下命令从仓库根目录执行。
 
 ```sh
 cargo run --quiet -p textstat < projects/01-textstat/fixtures/mixed.txt
+cargo run --quiet -p minigrep -- ERROR projects/02-minigrep/fixtures/requests.txt lazy
 cargo test --workspace --locked
 ```
 
-仓库使用 Cargo workspace。每个项目在 `projects/` 下有自己的 `Cargo.toml` 和入口。上面的 `-p textstat` 选择要运行的包。01–04 和 06 只依赖标准库。05 引入 clap、serde 和 serde_json。07 使用 Tokio 与 reqwest，在本机演示 HTTP 并发检查。首次编译含第三方依赖的包时，Cargo 会按仓库中的 `Cargo.lock` 下载依赖。
+每个项目在 `projects/` 下有独立的 `Cargo.toml` 和入口。`-p` 选择一个包，`--` 后面的参数交给该程序。01–04 和 06 只用标准库。05 用 clap、serde 和 serde_json，07 引入 Tokio 与 reqwest，08 用 Axum 处理 HTTP 请求。首次编译使用第三方库的包时，Cargo 会按 `Cargo.lock` 下载依赖。网络样例和测试均使用本机回环地址，无须外部服务。
 
-安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后可运行 `mdbook build`，用浏览器打开 `target/book/index.html`，在同一页对照源码与讲解。`mdbook test` 检查能独立编译的 Rust 示例。依赖同包其他模块或外部 crate 的完整源码由 Cargo 在工作区内编译测试。
-
-## 阅读路线与概念索引
-
-| 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
-|---|---|---|---|
-| [01 · textstat](projects/01-textstat/) | 同一份文本，三项统计 | [导读](projects/01-textstat/GUIDE.md) · [源码](projects/01-textstat/src/) | [借用](projects/01-textstat/GUIDE.md#borrow) · [迭代器](projects/01-textstat/GUIDE.md#iter) · [表达式与解构](projects/01-textstat/GUIDE.md#tuple) |
-| [02 · minigrep](projects/02-minigrep/) | `loop`、`iter`、`lazy` 三种行搜索 | [导读](projects/02-minigrep/GUIDE.md) · [源码](projects/02-minigrep/src/) | [生命周期](projects/02-minigrep/GUIDE.md#borrow) · [闭包与 `&&str`](projects/02-minigrep/GUIDE.md#filter) · [惰性求值](projects/02-minigrep/GUIDE.md#lazy) · [作用域正反例](projects/02-minigrep/GUIDE.md#scope) |
-| [03 · spanfmt](projects/03-spanfmt/) | `90s` 规范化为 `1m 30s` | [导读](projects/03-spanfmt/GUIDE.md) · [源码](projects/03-spanfmt/src/) | [trait 与关联类型](projects/03-spanfmt/GUIDE.md#parse) · [穷尽匹配](projects/03-spanfmt/GUIDE.md#error) · [格式化](projects/03-spanfmt/GUIDE.md#display) |
-| [04 · tail](projects/04-tail/) | 从文件或管道保留末尾 N 行 | [导读](projects/04-tail/GUIDE.md) · [源码](projects/04-tail/src/) | [泛型与 where](projects/04-tail/GUIDE.md#generic) · [复用缓冲区](projects/04-tail/GUIDE.md#buffer) · [三种遍历](projects/04-tail/GUIDE.md#iter) |
-| [05 · slowlog](projects/05-slowlog/) | 按路由查询最慢请求 | [导读](projects/05-slowlog/GUIDE.md) · [源码](projects/05-slowlog/src/) | [派生宏](projects/05-slowlog/GUIDE.md#derive) · [错误传播](projects/05-slowlog/GUIDE.md#map) · [查询](projects/05-slowlog/GUIDE.md#query) · [函数式组合](projects/05-slowlog/GUIDE.md#fold) |
-| [06 · pargrep](projects/06-pargrep/) | 用固定数量的线程搜索多个文件 | [导读](projects/06-pargrep/GUIDE.md) · [源码](projects/06-pargrep/src/) | [闭包](projects/06-pargrep/GUIDE.md#capture) · [`'static`](projects/06-pargrep/GUIDE.md#static) · [动态分发](projects/06-pargrep/GUIDE.md#job) · [退出](projects/06-pargrep/GUIDE.md#shutdown) |
-| [07 · httpcheck](projects/07-httpcheck/) | 并发检查 HTTP 服务 | [导读](projects/07-httpcheck/GUIDE.md) · [源码](projects/07-httpcheck/src/) | [Future 与 .await](projects/07-httpcheck/GUIDE.md#future) · [任务](projects/07-httpcheck/GUIDE.md#tasks) · [并发上限](projects/07-httpcheck/GUIDE.md#limit) · [取消](projects/07-httpcheck/GUIDE.md#cancel) |
-| 08 · kvserve | 提供可恢复的 HTTP 键值存储 | 规划中 | |
+安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后运行 `mdbook build`，打开 `target/book/index.html` 即可连续阅读。书稿从各项目引入真实源码和导读。`mdbook test` 检查能独立编译的示例，依赖同包模块或外部 crate 的源码由 Cargo 在工作区内编译测试。
 
 编写和维护要求见 [AGENTS.md](AGENTS.md)。
