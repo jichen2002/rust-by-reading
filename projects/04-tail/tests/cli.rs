@@ -30,8 +30,12 @@ fn file_and_pipe_agree() {
 
 #[test]
 fn handles_short_input_and_zero() {
+    // 零行时子进程可以立即退出。用非空文件验证，不向可能已关闭的管道写数据。
+    let zero = run(&["0", "fixtures/events.txt"], b"");
+    assert!(zero.status.success());
+    assert!(zero.stdout.is_empty() && zero.stderr.is_empty());
+
     for (n, input, expected) in [
-        ("0", "hi", ""),
         ("2", "", ""),
         ("5", "x\r\ny", "x\r\ny"),
         ("1", "x\n\n", "\n"),
