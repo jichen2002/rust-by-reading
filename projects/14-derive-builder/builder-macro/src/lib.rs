@@ -15,16 +15,38 @@ use syn::{Data, DeriveInput, Error, Field, Fields, parse_macro_input, parse_quot
 /// struct Pair(u32, u32);
 /// ```
 ///
-/// 字段上的未知选项同样被拒绝。
+/// 合法的属性能通过编译。运行时，省略必填字段会让生成的 build 返回 Err。
+///
+/// ```rust
+/// use builder_macro::Builder;
+/// #[derive(Builder)]
+/// struct Job {
+///     body: String,
+///     #[builder(default)]
+///     urgent: bool,
+/// }
+///
+/// // err() 只取失败信息。成功时返回 None，不要求 Job 实现 Debug。
+/// assert_eq!(Job::builder().build().err(), Some("缺少字段 body"));
+/// let job = Job::builder().body(String::from("告警")).build().unwrap();
+/// assert_eq!(job.body, "告警");
+/// assert!(!job.urgent);
+/// ```
+///
+/// 只改属性括号里的选项，宏在展开时就会报告“只允许一次 `#[builder(default)]`”。
 ///
 /// ```compile_fail
 /// use builder_macro::Builder;
 /// #[derive(Builder)]
-/// struct Bad { #[builder(optional)] x: u32 }
+/// struct Job {
+///     body: String,
+///     #[builder(optional)]
+///     urgent: bool,
+/// }
 /// ```
 #[proc_macro_derive(Builder, attributes(builder))]
 pub fn derive_builder(input: TokenStream) -> TokenStream {
-    // 解析失败时宏会提前返回编译诊断。展开阶段的错误也转换成 compile_error!。
+    // 编译器构建调用方时执行这里。解析失败时提前返回编译诊断，展开错误也转成 compile_error!。
     let input = parse_macro_input!(input as DeriveInput);
     expand(input)
         .unwrap_or_else(Error::into_compile_error)
@@ -79,11 +101,13 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
         let ty = &field.ty;
         names.push(id);
         types.push(ty);
-        // quote! 中 #id 插入标识符，生成的 self 指构建器实例。
+        // 这个 ? 在宏展开时传播属性错误，提前退出的是 expand。
         if defaulted(field)? {
             defaults.push(ty);
             initializers.push(quote! { self.#id.unwrap_or_default() });
         } else {
+            // #id 插入字段名，self 指构建器。模板中的 ? 留给生成的 build，
+            // 调用它时才检查必填字段，缺少就返回 Err，错误值是 &'static str。
             initializers.push(quote! {
                 self.#id.ok_or(::core::concat!("缺少字段 ", ::core::stringify!(#id)))?
             });

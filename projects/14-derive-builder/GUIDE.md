@@ -42,7 +42,7 @@ assert_eq!(ready.body.as_deref(), Some("新"));
 
 ### 2　过程宏收到的到底是什么？
 
-打开 [宏入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/builder-macro/src/lib.rs)。过程宏 crate 在宿主侧运行，主程序在自己的编译过程中调用它。宏定义和使用放在两个包里，`builder-macro` 是 Cargo 包名，Rust 路径中的 `builder_macro` 使用下划线。
+打开 [宏入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/builder-macro/src/lib.rs)。编译调用方时，`rustc` 在构建机器上加载过程宏，遇到 `#[derive(Builder)]` 就把结构体声明的词法单元交给 `derive_builder`。编译器把返回的代码和原声明一起编译。以后启动命令行程序时，调用的是已经生成的 `Job::builder()` 等方法，无须再运行过程宏。宏定义和使用放在两个包里，`builder-macro` 是 Cargo 包名，Rust 路径中的 `builder_macro` 使用下划线。
 
 `#[proc_macro_derive(Builder, attributes(builder))]` 注册一个派生宏和它识别的辅助属性。字段上的 `#[builder(default)]` 由本项目定义语义。编译器会保留原始结构体并追加宏返回的定义。若展开函数又输出一份同名的原结构体，就会重复定义。
 
@@ -55,7 +55,18 @@ assert_eq!(ready.body.as_deref(), Some("新"));
 
 `Data::Struct` 和 `Fields::Named` 两次匹配筛出具名结构体。此时每个 `field.ident` 都有值，才能把 `Option<Ident>` 中的字段名借出来。`Ident` 表示代码标识符。`format_ident!("{}Builder", name)` 构造的是一个新标识符 `JobBuilder`，普通的 `format!` 只会得到文本。
 
-`defaulted` 按路径找辅助属性，用 `parse_args::<syn::Ident>()` 读取括号里的一个名字。未知或重复标记会返回 `syn::Error`。`unwrap_or_else(Error::into_compile_error)` 只在出错时调用转换函数，生成编译诊断。运行时输入中缺少正文则是完全不同的错误，程序已经编译成功。
+`defaulted` 按路径找辅助属性，用 `parse_args::<syn::Ident>()` 读取括号里的一个名字。未知或重复标记会返回 `syn::Error`。`unwrap_or_else(Error::into_compile_error)` 只在出错时调用转换函数，生成编译诊断。
+
+#### 同一段代码里的两个问号，分别从哪里返回？
+
+先圈出 `quote! { … }` 的边界。它把模板变成词法单元，`#id` 会插入字段名。模板中的 `?` 也会被写入生成的代码。以必填的 `body` 为例，生成的表达式可读作 `self.body.ok_or("缺少字段 body")?`。
+
+| 位置 | 什么时候求值 | 成功时取出什么 | 出错时从哪里返回 |
+|---|---|---|---|
+| 宏实现的 `defaulted(field)?` | 编译调用方，`expand` 逐个检查字段时 | 从 `syn::Result<bool>` 取出是否有默认值，决定生成哪段代码 | 从 `expand` 返回 `Err(error)`，其中 `error` 是 `syn::Error`，入口把它转换为编译诊断 |
+| 模板里的 `self.#id.ok_or(…)?` | 运行程序，调用生成的 `build()` 时 | 对 `body`，从 `Result<T, &'static str>` 取出正文 `T` | 从 `build` 返回 `Err("缺少字段 body")`，调用者仍能处理这个值 |
+
+[宏入口的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/builder-macro/src/lib.rs) 把 `Job` 简化成两个字段。`urgent` 标上 `#[builder(default)]` 后，不设正文就调用 `build()` 会得到运行时错误，补上正文后得到 `urgent == false`。只把属性改为 `#[builder(optional)]`，编译器就会在该属性上报错，哪怕还没写任何一次 `build()` 调用。
 
 <a id="generics"></a>
 
