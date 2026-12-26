@@ -51,7 +51,7 @@ impl Change {
     }
 }
 
-/// 消息入队后，取消等待会丢弃回信接收端，不会从队列中撤回命令。
+/// 每条消息带一份一次性回信发送端。消息入队后，取消等待会丢弃回信接收端，不会从队列中撤回命令。
 pub(crate) struct Message {
     pub command: Command,
     pub reply: oneshot::Sender<Reply>,
@@ -86,6 +86,8 @@ pub(crate) struct Store<L> {
 impl<L: CommitLog> Store<L> {
     /// 线程一直运行到所有发送者退出且队列为空，或遇到第一个存储错误。
     pub fn run(mut self, mut rx: mpsc::Receiver<Message>) -> io::Result<()> {
+        // blocking_recv 在专用线程上等消息，返回 Option<Message>。while let 每轮重新匹配，
+        // Some 时按值拆出两个字段，None 时直接结束循环，执行下方的 Ok(())。
         while let Some(Message { command, reply }) = rx.blocking_recv() {
             // ? 使本次及排队请求都无法拿到成功回执。持久化结果不确定时禁止继续写。
             let result = self.execute(command)?;
@@ -121,6 +123,7 @@ mod tests {
     use super::*;
 
     /// 真正的磁盘故障难以稳定复现。用模拟日志控制提交结果，复用整个执行循环。
+    // 两个无字段结构体只靠类型区分策略。形参 _: &Change 表示必须传入变更，但实现不读取它。
     struct Broken;
     impl CommitLog for Broken {
         fn commit(&mut self, _: &Change) -> io::Result<()> {
@@ -144,6 +147,7 @@ mod tests {
 
     fn enqueue(tx: &mpsc::Sender<Message>, command: Command) -> oneshot::Receiver<Reply> {
         let (reply, response) = oneshot::channel();
+        // try_send 不等待空位。这里预留了足够容量，即使存储循环尚未开始也应立即入队。
         tx.try_send(Message { command, reply }).unwrap();
         response
     }
@@ -182,8 +186,10 @@ mod tests {
             fail_a: bool,
         }
 
+        // '_ 让实现适用于任意一次借用的生命周期，日志本身不能比 attempts 活得更久。
         impl CommitLog for Log<'_> {
             fn commit(&mut self, change: &Change) -> io::Result<()> {
+                // 对 &Change 匹配，key 借到的是 &String。.. 忽略其余字段，克隆键后才可独立保存。
                 let Change::Put { key, .. } = change else {
                     panic!("测试只提交 PUT");
                 };

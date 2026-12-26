@@ -13,6 +13,7 @@ use tokio::{
 };
 
 const LIMIT: Duration = Duration::from_secs(10);
+// include_str! 编译时嵌入 UTF-8 样本，运行时对比整条日志，包括转义字符和末尾换行。
 const JOURNAL: &str = include_str!("../fixtures/journal.txt");
 const VALUE: &str = include_str!("../fixtures/value.txt");
 
@@ -29,6 +30,7 @@ impl Running {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (stop, signal) = oneshot::channel();
+        // spawn 接管服务 Future，返回 JoinHandle<io::Result<()>>。信号接收端由 async move 持有。
         let task =
             tokio::spawn(server.serve(
                 listener,
@@ -44,6 +46,7 @@ impl Running {
     /// join 成功后立即重开同一日志，也能验证旧存储线程已释放文件锁。
     async fn shutdown(self) {
         self.stop.send(()).unwrap();
+        // 三次 expect 依次检查 timeout 的期限、JoinHandle 的任务结果、serve 自己的 IO 结果。
         timeout(LIMIT, self.task)
             .await
             .expect("等待关闭超时")
@@ -55,16 +58,21 @@ impl Running {
     async fn request(&self, method: &str, key: &str, body: &[u8]) -> (u16, String) {
         timeout(LIMIT, async {
             let mut socket = TcpStream::connect(self.address).await.unwrap();
+            // 字符串行尾的反斜杠会略过源码换行和下一行缩进。HTTP 行尾由显式的 \r\n 决定。
             let header = format!(
                 "{method} /kv/{key} HTTP/1.1\r\nHost: localhost\r\n\
                  Connection: close\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             );
+            // AsyncWriteExt::write_all 等待每段写完。AsyncReadExt::read_to_string 读到 EOF，
+            // 因而请求头指定 Connection: close，让服务端在这一条响应后关闭连接。
             socket.write_all(header.as_bytes()).await.unwrap();
             socket.write_all(body).await.unwrap();
             let mut raw = String::new();
             socket.read_to_string(&mut raw).await.unwrap();
+            // split_once 只切第一个空行，正文仍可包含空行。两个切片都借自 raw，返回时复制出独立正文。
             let (header, body) = raw.split_once("\r\n\r\n").unwrap();
+            // nth(1) 取状态行的第二个词，返回类型 (u16, String) 把 parse 的目标限定为 u16。
             let status = header.split_whitespace().nth(1).unwrap().parse().unwrap();
             (status, body.to_owned())
         })
@@ -75,6 +83,8 @@ impl Running {
 
 #[tokio::test]
 async fn put_get_restart_delete_restart() {
+    // tempfile::tempdir() 成功时交回 TempDir 守卫。dir.path() 只借出 &Path，join 构造独立的 PathBuf。
+    // 让 dir 存活到三轮服务都结束，再由守卫析构尝试删除目录和日志。
     let dir = tempdir().unwrap();
     let path = dir.path().join("data.log");
     let app = Running::start(&path).await;
@@ -121,6 +131,7 @@ async fn invalid_requests_leave_no_history() {
     assert_eq!(app.request("PUT", "a%2Fb", b"x").await.0, 400);
     assert_eq!(app.request("PUT", &"x".repeat(257), b"x").await.0, 400);
     assert_eq!(app.request("PUT", "a", &[0xff]).await.0, 400);
+    // vec![值; 数量] 生成装满同一字节的 Vec<u8>。下方 ..65_536 排除右端点，借出恰好 64 KiB。
     let large = vec![b'x'; 65_537];
     assert_eq!(app.request("PUT", "a", &large).await.0, 413);
     assert_eq!(fs::metadata(&path).unwrap().len(), 0);
@@ -175,11 +186,13 @@ async fn shutdown_waits_for_an_accepted_put_to_finish() {
         let mut socket = TcpStream::connect(app.address).await.unwrap();
         // 100 Continue 说明服务已经接手这次请求，正在等正文。此时再要求关闭。
         socket.write_all(b"PUT /kv/x HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nConnection: close\r\nContent-Length: 3\r\n\r\n").await.unwrap();
+        // [0; 25] 是固定长度数组。read_exact 要求完整填满，长度由预期的临时响应决定。
         let mut interim = [0; 25];
         socket.read_exact(&mut interim).await.unwrap();
         assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
         app.stop.send(()).unwrap();
         let mut task = app.task;
+        // 只把句柄借给 timeout。短期限结束后，补完正文还能再次 await 同一任务，核实服务确实退出。
         assert!(timeout(Duration::from_millis(50), &mut task).await.is_err());
         socket.write_all(b"yes").await.unwrap();
         let mut response = String::new();
@@ -207,6 +220,7 @@ fn corrupted_history_blocks_startup_and_is_preserved() {
         (format!("{JOURNAL}2\tbad"), 2),                        // 只写了半行
     ] {
         fs::write(&path, &content).unwrap();
+        // err() 把 Result 转成 Option<io::Error>。expect 只要求取到错误，无须 Server 实现 Debug。
         let err = Server::open(&path).err().expect("损坏日志不应被接受");
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert!(err.to_string().contains(&format!("第 {number} 行")));

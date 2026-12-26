@@ -24,6 +24,7 @@ impl Server {
     ///
     /// 这是同步操作，适合放在程序启动阶段。文件被占用或任意记录损坏都会返回错误。
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        // impl AsRef<Path> 可以是 &OsString 或 &PathBuf，as_ref() 只借出 &Path，无须复制路径。
         let (journal, entries) = Journal::open(path.as_ref())?;
         Ok(Self {
             store: store::Store { entries, journal },
@@ -40,6 +41,7 @@ impl Server {
         stop: impl Future<Output = io::Result<()>> + Send + 'static,
     ) -> io::Result<()> {
         // 有界 mpsc 允许多方发送，只有一个接收端。队列满时发送任务异步等待。
+        // run 要求 Receiver<Message>，因此编译器能反推出通道元素是 store::Message。
         let (tx, rx) = mpsc::channel(64);
         // 这个 oneshot 只通知线程结束。真正的运行结果由 join 取回。
         let (done, finished) = oneshot::channel();
@@ -56,6 +58,7 @@ impl Server {
         // Axum 要求关闭 Future 的输出是 ()，用另一条一次性通道把信号错误留到清理后处理。
         let (notify, reason) = oneshot::channel();
         let shutdown = async move {
+            // result 是 io::Result<()>。_ 连同错误一起忽略 finished 的值，稍后由 join 核实线程结果。
             let result = tokio::select! {
                 signal = stop => signal,
                 _ = finished => Ok(()),

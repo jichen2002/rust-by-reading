@@ -107,4 +107,4 @@ cargo run --quiet -p kvserve -- "$work/bad.log" 3000
 cargo test --locked -p kvserve
 ```
 
-[集成测试](tests/http.rs) 通过本地 TCP 发送 HTTP 请求，检查并发、重启、损坏日志和独占锁。模块内的单元测试还覆盖写入失败、取消等待、队列关闭和丢失确认。
+[三次启动如何共用一份日志](GUIDE.md#restart-test) 说明临时目录由谁清理。[集成测试](tests/http.rs) 通过本地 TCP 发送 HTTP 请求，检查并发、重启、损坏日志和独占锁。模块内的单元测试还覆盖写入失败、取消等待、队列关闭和丢失确认。

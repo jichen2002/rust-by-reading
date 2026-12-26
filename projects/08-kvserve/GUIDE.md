@@ -113,6 +113,8 @@ assert_eq!(reader, b"def\n");
 
 `#[tokio::main(flavor = "current_thread")]` 生成启动 Tokio 运行时的同步入口，由当前线程驱动异步任务。启动阶段同步打开日志，此时没有网络请求。随后 `TcpListener::bind(…).await?` 绑定本机端口，`server.serve(listener, tokio::signal::ctrl_c()).await` 才开始长期服务。调用 `tokio::signal::ctrl_c()` 构造一个等待 Ctrl+C 的 Future，传递它的动作本身不会阻塞启动。
 
+在 [命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/src/main.rs)，`match args.next()` 先把未传端口和端口非法分开。`None` 才使用默认值 3000。若有参数，`OsString::to_str` 尝试借出 `&str`，`ok_or_else(usage)?` 在不能解码时才调用无参闭包构造错误。接着 `parse::<u16>()` 检查数字和范围，`map_err(|_| usage())?` 把具体解析错误替换成同一条用法提示。传入 `0` 则成功解析为 `u16`，由操作系统在绑定时分配端口。
+
 #### 拆开处理函数的参数
 
 在 `web.rs` 中，`get(read).put(put).delete(delete)` 把 HTTP 方法和处理函数关联到同一条路由。`.with_state(App { sender })` 向路由提供状态。`App` 通过 `#[derive(Clone)]` 获得克隆实现，克隆里面的发送端只会多一个指向同一队列的句柄。
@@ -137,6 +139,12 @@ assert_eq!(reader, b"def\n");
 `mpsc` 表示多个生产者、单个消费者。每个 HTTP 任务都能发送，只有存储线程能按出队顺序修改表。64 个槽位用尽时，`send` 的 Future 挂起等待空位，运行时可以推进其他任务。等待入队的 HTTP 任务仍持有消息，因此单靠这个容量无法限制整个服务占用的内存。
 
 `Message { command, reply }` 把一次性回信地址随命令一起移动。存储线程用 `blocking_recv` 等待消息，可以在专用 OS 线程上阻塞而不占用 Tokio 的网络执行线程。`reply.send(result)` 只发送一次，消耗发送端，无需 `.await`。类似 Go 中把回复 channel 随请求传递的写法，这里 Rust 通过消耗 `Sender` 把“只能回复一次”落实到类型和所有权上。
+
+再把 `while let Some(Message { command, reply }) = rx.blocking_recv()` 拆成三个时刻。
+
+1. 队列暂时为空且还有发送端时，线程等在 `blocking_recv`，没有得到可供模式匹配的值。
+2. 收到 `Some(message)` 时，同时拆出命令和回信地址。循环体正常跑完后，回到条件处取下一条。
+3. 所有发送端都被丢弃且队列排空后，收到 `None`。模式不匹配，跳过循环体，执行循环后的 `Ok(())`。若循环体内 `self.execute(command)?` 出错，则从函数提前返回 `Err`，不会走到这个正常出口。
 
 #### 为什么各分支都要转成 Response
 
@@ -187,6 +195,22 @@ assert_eq!(reader, b"def\n");
 Axum 要求关闭 Future 最终交出 `()`。`notify.send(result)` 在这个 Future 结束前把结果送到另一条一次性通道。先检查存储线程和 HTTP 服务是否正常收尾，最后 `reason.await` 取回信号结果。即使监听失败，服务也会先清理再报告失败。
 
 [在途请求测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/tests/http.rs) 先发 PUT 请求头，等到 `100 Continue` 说明服务已准备接收正文，再发送停止信号。补完正文后仍应收到 204，重启也要能读到该值。正常停止没有强制超时，尚在接收请求体的慢连接或未完成的文件操作可能让进程继续等待。
+
+<a id="restart-test"></a>
+
+#### 为什么测试里的服务启动三次还用得到同一个文件？
+
+读 [`put_get_restart_delete_restart`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/tests/http.rs) 时，先找三个所有者。本项目在 `[dev-dependencies]` 中声明 `tempfile`，让测试为每个用例准备一份独立目录。服务本身接收调用者给出的路径。
+
+| 变量 | 类型 | 持有的资源和释放时机 |
+|---|---|---|
+| `dir` | [`tempfile::TempDir`](https://docs.rs/tempfile/3/tempfile/struct.TempDir.html) | 守卫一直留在测试函数里，离开作用域时尝试递归清理临时目录，析构时忽略清理错误 |
+| `path` | `std::path::PathBuf` | `dir.path()` 借出 `&Path`，`join("data.log")` 只拼接出一份拥有路径的值，不创建文件，也不维持目录的寿命 |
+| 每轮的 `app` | 测试自定义的 `Running` | `shutdown(self)` 取得控制句柄的所有权，通知该轮服务停止并等待它结束。返回时存储线程已退出，文件锁已释放 |
+
+第一轮写入后核对文件，第二轮重放后删除，第三轮确认键消失。若把前两句合成 `let path = tempdir().unwrap().path().join("data.log");`，类型检查仍会通过，`PathBuf` 却只能留下路径。临时守卫在分号处析构，清理成功时父目录随即消失。这里正好可以和 [02 的借用结束与变量析构](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use) 对照。
+
+`Running::shutdown` 的三次 `expect` 分别对应 `timeout`、`JoinHandle` 和服务的返回值。测试中的 `timeout(LIMIT, self.task).await` 最外层可能超时，内层任务可能因 panic 或取消而失败，任务正常返回后仍可能携带 `io::Error`。把三层分开，能看出一次失败究竟发生在哪一步。
 
 ### 回到最初的 PUT
 

@@ -20,6 +20,7 @@ pub(crate) struct Journal {
 impl Journal {
     /// 先取得独占锁，再检查完整历史。失败时保留原文件，绝不自动修剪坏尾。
     pub fn open(path: &Path) -> io::Result<(Self, Entries)> {
+        // OpenOptions 逐项设定打开方式，open 才访问路径。create(true) 允许新建，已有内容会保留。
         let mut file = OpenOptions::new()
             .read(true)
             .append(true)
@@ -33,6 +34,7 @@ impl Journal {
         }
         // try_lock 遇到占用立即报错。File 离开作用域时自动释放锁。
         file.try_lock()?;
+        // Seek::rewind 把读位置移回开头。BufReader 暂借文件做重放，之后 Journal 仍接管原句柄。
         file.rewind()?;
         let (next, entries) = replay(BufReader::new(&file))?;
         // 前次进程可能在写完完整记录后、同步返回前退出。先确认可同步，再对外服务。
@@ -46,6 +48,7 @@ impl CommitLog for Journal {
     fn commit(&mut self, change: &Change) -> io::Result<()> {
         // JSON 会转义字符串中的制表符和换行，所以一行恰好对应一条记录。
         let json = serde_json::to_string(change)?;
+        // hash 接收 &[u8] 并返回 u32。:08x 用小写十六进制表示，左侧补零到 8 位。
         let crc = crc32fast::hash(json.as_bytes());
         let line = format!("{}\t{crc:08x}\t{json}\n", self.next);
         self.file.write_all(line.as_bytes())?;
@@ -65,6 +68,7 @@ fn replay(mut reader: impl BufRead) -> io::Result<(u64, Entries)> {
         // take 按值接收 self，因此传入一次短暂的可变借用，保留 reader 给下一轮。
         // 多读一个字节，区分恰好到上限与超长。0 表示上一行之后没有任何字节。
         let mut limited = (&mut reader).take(MAX_LINE as u64 + 1);
+        // BufRead::read_until 读到分隔字节或输入结束，连同遇到的换行一起追加到 Vec<u8>，返回新增字节数。
         if limited.read_until(b'\n', &mut line)? == 0 {
             return Ok((next, entries));
         }
@@ -80,6 +84,7 @@ fn decode(line: &[u8], expected: u64) -> io::Result<Change> {
     if line.len() > MAX_LINE {
         return Err(invalid("记录过长"));
     }
+    // 同名 let 遮蔽旧绑定。先借出合法的 &str，再借出不带换行的子串，两步都不复制正文。
     let line = str::from_utf8(line).map_err(|_| invalid("记录不是 UTF-8"))?;
     let line = line
         .strip_suffix('\n')
@@ -100,6 +105,7 @@ fn decode(line: &[u8], expected: u64) -> io::Result<Change> {
     serde_json::from_str(json).map_err(|error| invalid(format!("无法解析变更，{error}")))
 }
 
+// Into<String> 同时接受借用的字面量和 format! 已构造的 String，统一让错误拥有消息。
 fn invalid(reason: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.into())
 }
@@ -110,6 +116,7 @@ mod tests {
 
     #[test]
     fn valid_checksum_does_not_replace_schema_and_state_checks() {
+        // 用原始字符串保留 JSON 引号，再为每条坏记录计算正确的校验值，让测试走到下一层校验。
         for json in [
             r#"{"op":"put","key":"x"}"#,
             r#"{"op":"put","key":"/","value":"x"}"#,
@@ -127,6 +134,7 @@ mod tests {
     #[test]
     fn oversized_unterminated_record_has_a_bounded_read() {
         let data = vec![b'a'; MAX_LINE + 2];
+        // rest 是 &[u8]。传入 &mut rest 后，读取会推进这个切片的起点，底层 Vec 的内容不变。
         let mut rest = data.as_slice();
         assert!(replay(&mut rest).is_err());
         assert_eq!(rest, b"a");

@@ -18,6 +18,8 @@ struct App {
 }
 
 pub(crate) fn router(sender: mpsc::Sender<Message>) -> Router {
+    // 同一路径按 HTTP 方法选择处理函数。层 DefaultBodyLimit 限制本例 String 提取器读取的字节数。
+    // with_state 交出共享状态，Axum 为需要 State<App> 的请求克隆发送句柄。
     Router::new()
         .route("/kv/{key}", get(read).put(put).delete(delete))
         .layer(DefaultBodyLimit::max(MAX_VALUE))
@@ -75,11 +77,13 @@ mod tests {
         let (sender, mut queue) = mpsc::channel(1);
         let app = App { sender };
         let key = "poem".to_owned();
+        // 直接构造两个提取器的结果，跳过路由与网络。调用 async fn 此刻只创建 Future。
         let request = put(State(app.clone()), Path(key.clone()), "first".into());
         let lose_reply = async move {
             // 先成功收到消息，再丢弃回信地址和队列。与存储线程异常退出效果相同。
             drop(queue.recv().await.unwrap());
         };
+        // join! 在同一任务内轮询两条分支，按参数顺序返回元组。第二项 () 对应丢弃消息的分支。
         let (first, ()) = tokio::join!(request, lose_reply);
         let second = put(State(app), Path(key), "second".into()).await;
         for (response, reason) in [
@@ -87,6 +91,7 @@ mod tests {
             (second.into_response(), "存储已关闭"),
         ] {
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            // into_body 消耗响应。Axum 的 to_bytes 在 1024 字节上限内收齐正文，区分相同状态码的原因。
             assert_eq!(to_bytes(response.into_body(), 1024).await.unwrap(), reason);
         }
     }
