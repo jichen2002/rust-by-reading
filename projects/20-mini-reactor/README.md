@@ -4,6 +4,8 @@
 
 [中文导读](GUIDE.md) · [入口](src/main.rs) · [事件循环](src/lib.rs) · [单连接状态机](src/echo.rs) · [样本](fixtures/message.txt) · [回环测试](tests/cli.rs)
 
+**跨篇阅读**　[Future 与唤醒](../../READING.md#r-poll) · [同步与异步 IO](../../READING.md#r-network) · [知识速查](../../READING.md#lookup)
+
 ## 从一次半关闭开始
 
 在仓库根目录开两个终端。终端 A 启动后会打印 `127.0.0.1:18020`，等一条连接。第二个参数是整批要接受的连接数。

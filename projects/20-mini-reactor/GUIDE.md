@@ -1,5 +1,7 @@
 ## 一条连接还在等，另一条为什么可以先结束？
 
+**相关路线**　[Future 与唤醒][r-poll] · [同步与异步 IO][r-network] · [符号与库速查][lookup]
+
 假设第一个客户只发送 `a`，读到回显后保持连接不动。第二个客户随后发来 `echo 青山\n` 并关闭发送方向。第二个可以先拿齐结果并退出，过一会第一个再发 `b` 也能得到答复。[回环测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/20-mini-reactor/tests/cli.rs) 就按这个顺序运行。
 
 先看 [`main.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/20-mini-reactor/src/main.rs) 如何让测试连得上服务。端口 `0` 让系统挑一个可用端口。`listener.local_addr()?` 取回实际地址，`writeln!` 打印它，`out.flush()?` 在进入等待循环前把缓冲的输出交给下层。测试用 `BufReader` 只读第一行就能发起连接。若先等子进程结束再读地址，双方会一直等到服务超时。
@@ -20,6 +22,8 @@
 先以 `Token(0)` 注册监听器，关注 `Interest::READABLE`。系统报告监听器可读，意味着可以试着 `accept`。一次事件后可能已有多条连接，需要一直取到 `WouldBlock` 或达到目标。每接受一个连接就创建 `Echo`，给它一个递增编号，登记可读事件，主动安排第一次轮询。达到连接数就撤销监听器注册，仍继续处理已有连接。
 
 注意 `event.token()` 只决定找到谁。就绪事件可能过时或是虚假通知，即使系统报告可读，下一次 `read` 仍可能得到 `WouldBlock`。最终状态由非阻塞操作的结果决定。
+
+**回看**　[07 · 构造 Future 后由谁驱动][p07-future]
 
 <a id="partial"></a>
 
@@ -54,15 +58,17 @@ assert_eq!(&source[n..], b"ho ");
 
 `self: Pin<&mut Self>` 说明执行器提供固定的可变引用。这里 `Echo` 内只有普通字段，没有内部自引用，满足 `Unpin`，因此可用 `get_mut` 取得 `&mut Echo`。编译器知道 `stream` 和 `buffer` 是互不重叠的字段，允许同时可变借用 socket 和缓冲区来读入。
 
+**回看**　[07 · 同一条连接怎样先读后写][p07-local-io]
+
 <a id="reborrow"></a><a id="p20-reborrow"></a>
 
 #### `&mut *task` 为什么先解引用再借用？
 
-`tasks.get_mut(&id)` 返回 `Option<&mut Echo>`，`expect` 取出已有的可变引用。`*task` 指定所借的那个 `Echo` 所在的位置，`&mut *task` 再从那里借出一份使用时间更短的可变引用，类型仍是 `&mut Echo`。这和 [13 重借用写入器](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/GUIDE.md#reborrow) 用的是同一条规则。
+`tasks.get_mut(&id)` 返回 `Option<&mut Echo>`，`expect` 取出已有的可变引用。`*task` 指定所借的那个 `Echo` 所在的位置，`&mut *task` 再从那里借出一份使用时间更短的可变引用，类型仍是 `&mut Echo`。这和 [13 重借用写入器][p13-reborrow] 用的是同一条规则。
 
 此处 `Pin::new` 按值接收指针参数。把临时借用交给它，`poll` 返回后，原来的 `task` 还能在 `Pending` 分支调用 `interest()`，或在 `Ready` 分支取出 `&mut task.stream` 注销连接。
 
-用 [`ready`](https://doc.rust-lang.org/std/future/fn.ready.html) 构造一个首次轮询就能返回整数的 Future。它不依赖唤醒，所以可以沿用 [19 的 `Waker::noop()`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/GUIDE.md#pin)。第一次轮询后，通过原引用把已经完成的 Future 换成一个新的，再轮询新值。
+用 [`ready`](https://doc.rust-lang.org/std/future/fn.ready.html) 构造一个首次轮询就能返回整数的 Future。它不依赖唤醒，所以可以沿用 [19 的 `Waker::noop()`][p19-pin]。第一次轮询后，通过原引用把已经完成的 Future 换成一个新的，再轮询新值。
 
 ```rust
 use std::future::{Future, ready};
@@ -106,6 +112,10 @@ assert_eq!(Pin::new(task).poll(&mut cx), Poll::Ready(8));
 
 `Arc<Mutex<Vec<Token>>>` 让满足线程安全约束的标准库 Waker 共享一份就绪队列。本项目所有唤醒操作都在同一事件循环线程中发出。若扩展成任意外部线程也能唤醒，仅写入队列不够，还需要用 [mio::Waker](https://docs.rs/mio/latest/mio/struct.Waker.html) 等机制打断可能正在阻塞的 OS 等待。这里使用的是 `std::task::Waker`。
 
+**回看**　[19 · 唤醒句柄如何让任务重新入队][p19-wake] · [19 · 为什么等网络时不能一直自唤醒][p19-slot]
+
+**接着读**　[21 · 唤醒早于 `Pending` 时怎样记录][p21-states] · [21 · 多线程任务怎样生成 `Waker`][p21-wake]
+
 <a id="budget"></a>
 
 ### 4　没读完就停，下一次通知从哪里来
@@ -121,4 +131,19 @@ assert_eq!(Pin::new(task).poll(&mut cx), Poll::Ready(8));
 
 没有就绪任务时，`limit.saturating_sub(start.elapsed())` 得到整批剩余时间，作为阻塞等待的上限。超时不会因中间出现事件而重新开始。测试里的 512 KiB 样本超过单轮最多能读写的容量，能检查多轮推进后的字节完整性。
 
+**接着读**　[21 · 跟踪同一任务的四轮轮询][p21-poll]
+
 可核对 [mio 的可移植性和就绪语义](https://docs.rs/mio/latest/mio/struct.Poll.html#portability)、[Linux epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html)、[Write::write](https://doc.rust-lang.org/std/io/trait.Write.html#tymethod.write)、[Option::take](https://doc.rust-lang.org/std/option/enum.Option.html#method.take) 和 [Future::poll](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll)。
+
+[lookup]: ../../READING.md#lookup
+[p07-future]: ../07-httpcheck/GUIDE.md#future
+[p07-local-io]: ../07-httpcheck/GUIDE.md#local-io
+[p13-reborrow]: ../13-logmacro/GUIDE.md#reborrow
+[p19-pin]: ../19-mini-executor/GUIDE.md#pin
+[p19-slot]: ../19-mini-executor/GUIDE.md#slot
+[p19-wake]: ../19-mini-executor/GUIDE.md#wake
+[p21-poll]: ../21-mini-runtime/GUIDE.md#poll
+[p21-states]: ../21-mini-runtime/GUIDE.md#states
+[p21-wake]: ../21-mini-runtime/GUIDE.md#wake
+[r-network]: ../../READING.md#r-network
+[r-poll]: ../../READING.md#r-poll
