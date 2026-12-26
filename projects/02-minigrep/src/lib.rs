@@ -6,7 +6,24 @@
 
 /// 命令式写法。立即收集匹配行，没有匹配时返回空向量。
 ///
-/// `'text` 把结果中的切片与原文联系起来。即使向量还在，也不能让原文先释放。
+/// `'text` 把结果中的切片与原文联系起来。只要还要使用结果，原文就必须有效。
+/// 下面两段只改变最后一次读取 hits 的位置。drop 按值接收 text，立即释放原文。
+///
+/// ```
+/// let text = String::from("ERROR 登录超时");
+/// let hits = minigrep::find_loop(&text, "ERROR");
+/// assert_eq!(hits.len(), 1); // 最后一次使用 hits。
+/// drop(text); // hits 这个名字仍在作用域内，但后面不再使用它。
+/// ```
+///
+/// ```compile_fail,E0505
+/// let text = String::from("ERROR 登录超时");
+/// let hits = minigrep::find_loop(&text, "ERROR");
+/// drop(text); // E0505，下一行仍需要这次借用，不能移走 text。
+/// assert_eq!(hits.len(), 1);
+/// ```
+///
+/// 同样，也不能把结果带出原文所在的块后再用。
 ///
 /// ```compile_fail,E0597
 /// let hits = {

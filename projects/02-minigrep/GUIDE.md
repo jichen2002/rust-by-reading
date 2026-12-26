@@ -29,6 +29,19 @@ fn first(text: &str, _query: &str) -> Option<&str> {
 
 给 `text` 和返回值标上 `'text` 就表达了所需关系。`query: &str` 的生命周期仍单独省略。`hits` 这个向量可以按值移出函数，因为它拥有自己的容器。若在原文销毁后再用其中的引用，则会触发库文档中的 E0597。回看 [01 的借用](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#borrow)，那里返回的三个数字都独立于输入。
 
+<a id="last-use"></a>
+
+### 向量还在作用域内，可以先释放原文吗？
+
+看 [`find_loop` 的两段文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/lib.rs)。先用 `String::from` 创建原文，再让 `hits: Vec<&str>` 保存命中行。标准库函数 `drop(text)` 按值接收 `String`，因此这一步要移走并销毁原文。
+
+| 后两步的顺序 | 编译器为什么接受或拒绝 |
+|---|---|
+| 读 `hits.len()`，再 `drop(text)` | 后面不再使用结果或从中取出的切片，借用可以在释放前结束 |
+| 先 `drop(text)`，再读 `hits.len()` | 即使只问长度，仍需使用这个含借用的向量。移走 `text` 时会报 E0505 |
+
+`hits` 的名字在两个版本中都一直可见到块尾。编译器根据控制流判断这次借用需要有效到哪里，这叫**非词法生命周期**（NLL）。在第一种顺序下，向量本身仍在块尾析构，它释放保存引用的空间，不需要再读取原文。若先取出一个行切片，后面还要用它，借用就必须覆盖那次使用。也不要把借用结束理解为所有局部变量都会在最后一次使用后立即析构。
+
 <a id="filter"></a>
 
 ## 2　从控制流读到函数式组合
@@ -134,4 +147,4 @@ assert_eq!(first, Some("ERROR 登录超时"));
 
 最后，每个分支都**先调用** `write_lines`，令整个 `match` 的结果统一为 `io::Result<()>`。如果先用 `match` 选出待写的对象，向量与筛选迭代器会是不同类型。`impl IntoIterator<Item = &'a str>` 在参数位置允许每次调用传入不同的具体类型。`for` 按值接收向量时逐个取走其中的引用，接收惰性迭代器时继续向前筛选。`writeln!` 失败时 `?` 退出写出函数，惰性版剩下的行也就不再检查。
 
-核对 [生命周期省略](https://doc.rust-lang.org/reference/lifetime-elision.html)、[闭包捕获与调用能力](https://doc.rust-lang.org/reference/types/closure.html)、[Iterator::filter](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.filter)、[精确捕获](https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing) 和 [Rust 2024 的默认规则](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html)。
+核对 [借用的最后使用点](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html)、[生命周期省略](https://doc.rust-lang.org/reference/lifetime-elision.html)、[闭包捕获与调用能力](https://doc.rust-lang.org/reference/types/closure.html)、[Iterator::filter](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.filter)、[精确捕获](https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing) 和 [Rust 2024 的默认规则](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html)。

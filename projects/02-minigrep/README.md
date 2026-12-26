@@ -59,7 +59,7 @@ ERROR storage full
 
 ## 源码阅读顺序
 
-1. [先看循环与函数签名](GUIDE.md#borrow)。向量归调用者所有，里面的行归谁所有？
+1. [先看循环与函数签名](GUIDE.md#borrow)。向量归调用者所有，里面的行归谁所有？[最后一次使用结果](GUIDE.md#last-use)之后，何时可以释放原文？
 2. [把循环改写为迭代器链](GUIDE.md#filter)。为什么闭包参数是 `&&str`？为什么向量里只有一层引用？
 3. [去掉 collect](GUIDE.md#lazy)。`move`、`use<'text, 'query>`、`Item = &'text str` 各决定了什么？
 4. [把 next 移过一个右花括号](GUIDE.md#scope)。同样的原文、查询词和返回类型，哪一次借用无法通过编译？
