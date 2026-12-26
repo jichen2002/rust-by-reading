@@ -6,7 +6,7 @@
 
 ### 1　`checkout` 借了池，却取走了对象
 
-打开 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/src/lib.rs)。`Pool<T>` 的 `free` 是 `RefCell<Vec<T>>`。向量像栈一样保存空闲对象。`RefCell` 让方法能通过 `&self` 短暂申请向量的独占访问，约束由运行时检查。这也是第 10 篇目录树里修改共享节点的方式。
+打开 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/src/lib.rs)。`Pool<T>` 的 `free` 是 `RefCell<Vec<T>>`。向量像栈一样保存空闲对象。`RefCell` 让方法能通过 `&self` 短暂申请向量的独占访问，约束由运行时检查。对照 [10 的目录树](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow)，在那里守卫保护节点的内容，这里只需保护空闲列表。
 
 ```text
 let value = self.free.borrow_mut().pop()?;
@@ -73,6 +73,8 @@ assert_eq!(out, "tag=");
 
 正常流程在两个缓冲区都拿到后，才往输出追加 `tag=a%26b`。编码逐个读取 UTF-8 字节。`&` 对应字节 `0x26`，`byte >> 4` 得到高四位 `2`，`byte & 15` 得到低四位 `6`。用它们索引十六进制字符表，得到 `%26`。中文字符由多个字节组成，每个字节各自编码。
 
+再看 `matches!(byte, b'-' | b'.' | b'_' | b'~')`。`b'-'` 是单个 `u8` 字面量，`|` 在模式里表示几个备选项，`matches!` 把匹配结果变成布尔值。这里与前面的 ASCII 字母数字检查用 `||` 短路连接。测试中的 `a=b+c` 作为值会变成 `a%3Db%2Bc`，因为 `split_once('=')` 只把整行的第一个等号用作分隔符，值里的等号和加号都要编码。
+
 | 时刻 | 两个对象的池 | 只有一个对象的池 |
 |---|---|---|
 | 借出键的缓冲区后 | 剩 1 个 | 剩 0 个 |
@@ -94,6 +96,29 @@ assert_eq!(owned.capacity(), capacity);
 ```
 
 `(self.pool.reset)(&mut value)` 调用类型为 `fn(&mut T)` 的函数指针字段。小写 `fn` 表示函数指针，不能存放带捕获环境的闭包。这里传入 `String::clear`，它清空逻辑长度并保留分配的容量。最后 `push` 把对象送回空闲列表。
+
+#### 为什么测试还可以把闭包传给函数指针？
+
+`Pool::new` 的第二个参数要求 `fn(&mut T)`。在 `T = String` 时，`String::clear` 是函数项，传入时转换成签名匹配的函数指针。库测试选择 `T = i32`，传入 `|value| *value = 0`。这里的 `value` 是调用时才传入的参数，闭包没有捕获任何外部变量，所以它同样可以[转换为函数指针](https://doc.rust-lang.org/reference/types/function-pointer.html)。
+
+```rust
+let reset: fn(&mut i32) = |value| *value = 0;
+let mut count = 7;
+reset(&mut count);
+assert_eq!(count, 0);
+```
+
+只把字面量换成读取局部变量 `initial`。即使这次它的值也是 0，闭包仍要保存对外部变量的访问方式，普通函数指针无法携带这份环境。
+
+```compile_fail,E0308
+let initial = 0;
+let reset: fn(&mut i32) = |value| *value = initial; // E0308，捕获了 initial
+let mut count = 7;
+reset(&mut count);
+assert_eq!(count, 0);
+```
+
+对照 [06 的闭包捕获](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/GUIDE.md#capture)。`Fn`、`FnMut`、`FnOnce` 描述闭包如何被调用，小写 `fn` 指明这里实际保存的类型。如果希望每个池都能保存自己的初始值，一种做法是让池再接收类型参数 `F: Fn(&mut T)`，在字段里保存整个 `F`。本例只用固定的清理函数。
 
 这个约定要求重置函数不会 panic。`clear` 不保证擦除内存中的旧字节，池也可能一直保留处理大输入时增长的容量。`mem::forget` 和进程直接中止都能跳过析构，不能把一定运行析构当成内存安全的前提。
 

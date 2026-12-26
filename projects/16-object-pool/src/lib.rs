@@ -7,7 +7,8 @@ use std::ops::{Deref, DerefMut};
 /// 保存闲置对象的栈。初始化时交入全部对象和一个不会 panic 的重置函数。
 pub struct Pool<T> {
     free: RefCell<Vec<T>>,
-    // 小写 fn 是函数指针类型。这里存的是一个运行时可调用的值。
+    // 小写 fn 是函数指针类型。签名匹配的函数项或不捕获环境的普通闭包都能转成它。
+    // 每次归还时传入 &mut T，省略的返回类型是 ()。
     reset: fn(&mut T),
 }
 
@@ -22,6 +23,7 @@ impl<T> Pool<T> {
 
     /// 此刻可取出的对象个数。统计不含租出的对象。
     pub fn available(&self) -> usize {
+        // borrow 返回 Ref<Vec<T>>。只在取长度时持有共享借用，返回的 usize 独立于它。
         self.free.borrow().len()
     }
 
@@ -98,6 +100,7 @@ mod tests {
 
     #[test]
     fn two_outstanding_guards_can_mutate_independently() {
+        // value 是参数，0 是字面量，闭包不捕获外部变量，能转换成 fn(&mut i32)。
         let pool = Pool::new(vec![0, 0], |value| *value = 0);
         let mut first = pool.checkout().unwrap();
         let mut second = pool.checkout().unwrap();
@@ -114,6 +117,7 @@ mod tests {
     #[test]
     fn string_is_empty_but_retains_allocated_capacity() {
         let pool = Pool::new(vec![String::new()], String::clear);
+        // 块的尾表达式只把容量数值交给外层。text 在块尾归还，下一次申请才能成功。
         let capacity = {
             let mut text = pool.checkout().unwrap();
             text.push_str("已分配的内容");

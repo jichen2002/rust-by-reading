@@ -8,6 +8,8 @@ fn cli() -> Command {
 
 #[test]
 fn example_matches_exactly() {
+    // 子进程按运行目录打开输入，include_bytes! 从测试源码所在目录读入预期字节。
+    // 比较整段输出也会核对重复键的顺序、空值和行尾换行。
     let out = cli().arg("fixtures/params.txt").output().unwrap();
     assert!(out.status.success());
     assert_eq!(out.stdout, include_bytes!("../fixtures/output.txt"));
@@ -16,6 +18,7 @@ fn example_matches_exactly() {
 
 #[test]
 fn bad_input_produces_no_partial_report() {
+    // 第二行失败时，第一行已编码但尚未写出。分别验证退出状态、空输出和行号。
     let out = cli().arg("fixtures/bad.txt").output().unwrap();
     assert!(!out.status.success());
     assert!(out.stdout.is_empty());
