@@ -1,0 +1,92 @@
+## 先看同一条管道里的三行
+
+`printf 'a\nb\nc' | cargo run -q -p tail -- 2` 最终输出 `b\nc`。读到第二行时，程序还不知道将来是否有第三行。若立刻输出 `a`，再收到 `c` 时就来不及撤回。因此程序需要一个能装下最近两行的容器，读到 EOF 再统一写出。
+
+<a id="generic"></a>
+
+## 1　参数不同，怎样走进同一个函数？
+
+从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/src/main.rs) 的 `match path` 开始看。`Some(path)` 时 `File::open` 可能失败，成功后用 `BufReader` 为文件增加缓冲。`None` 时 `stdin().lock()` 给出一个持有标准输入锁的对象。两者都提供按行读取的能力，具体类型却不同。
+
+| 调用位置 | `R` 实际指什么 | 缓冲与状态 |
+|---|---|---|
+| 有路径的分支 | `BufReader<File>` | 标准库维护文件读取缓冲区 |
+| 无路径的分支 | `StdinLock<'_>` | 在锁保护下访问标准输入 |
+| 零行测试 | `&mut Cursor<&[u8; 2]>` | 从内存读，调用者保留光标方便检查位置 |
+
+`read_tail<R>(mut input: R, limit: usize) -> io::Result<Window<String>> where R: BufRead` 可以读成“调用者给出一个具体类型 R，只要它实现了 BufRead，我就能读它”。`mut input` 允许在函数里可变地借用这个参数，`read_line` 要推进读取位置。按值传入的 R 也可以本身就是一个可变引用，表格最后一行就采用了这种写法。
+
+`<R: BufRead>` 和单独写 `<R> … where R: BufRead` 在这里给出同一个限制。`where` 让有多个约束的签名容易分行。两条路径分别调用泛型函数，`?` 解开成功值后都交出 `Window<String>`，所以 `match` 的两臂能统一。若试图先把 `BufReader<File>` 和 `StdinLock` 直接放到同一个 `match` 里再传给函数，两个具体类型就对不上。
+
+再看 [库中的三个接口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/src/lib.rs)。
+
+| 写法 | 谁决定具体类型 | 为什么这样写 |
+|---|---|---|
+| `input: R` 且 `R: BufRead` | 调用者 | 可以在多个位置写同一个类型名 `R` |
+| `out: impl Write` | 调用者 | 只用一次，无须为它起名。终端锁和 `&mut Vec<u8>` 都能传入 |
+| `-> impl Iterator<Item = &T> + '_` | 实现者 | 隐藏某一种具体迭代器，调用者能看到元素类型和借用关系 |
+
+前两种是静态分发。编译器可以为实际用到的类型生成相应代码。参数位置两次独立写 `impl Write` 可以对应不同类型。若参数都写成同一个 `W: Write` 中的 `W`，它们就要统一到同一个类型。需要在运行时通过统一引用使用不同的读取器时，还有 `&mut dyn BufRead` 这条路，它通过 trait 对象调用方法。
+
+<a id="buffer"></a>
+
+## 2　窗口保存的是哪一份字符串？
+
+先将 `T` 代入 `String`。`Window<String>` 就是一个 `usize` 上限和一个 `VecDeque<String>`。`VecDeque` 是标准库的双端队列，从前端取最老的一项，从后端追加最新的一项，两端操作的摊销开销为常数。与直接删除 `Vec` 的首元素相比，不必每次移动其余所有元素。
+
+恢复成 `impl<T> Window<T>`。第一个 `<T>` 在这份实现中**声明**一个类型参数，第二个 `<T>` 把参数**传给**窗口类型。窗口只移动元素，从不查看其内容，所以不必要求 `T: Clone` 或 `T: Copy`。测试还用同一份代码放入整数。`Self` 在这里是这一整个 `Window<T>`。
+
+`push(&mut self, item: T) -> Option<T>` 暂时独占借用窗口，同时**拿走一个元素**。窗口没有满时返回 `None`，满时把最旧元素包进 `Some` 交还。上限为 0 时没人能留下，原样退还新元素。函数内部能直接修改私有字段，调用者只能通过这个接口改变队列。
+
+设上限为 2。用 A、B、C 标出三份 `String`，看 `line = window.push(line).unwrap_or_default()` 这行代码。等号右边先取走旧的 `line`，左边随后获得另一份可写的字符串。`None` 时 `unwrap_or_default` 用 `String::default()` 创建空串。
+
+| 刚读到 | 进入窗口的值 | 窗口，从旧到新 | 交给下一轮的缓冲区 |
+|---|---|---|---|
+| `a\n` | A | A | 空的 B |
+| `b\n` | B | A、B | 空的 C |
+| `c` | C | B、C | 取回 A，清空内容 |
+| EOF | 没有新行 | B、C | A 随函数返回而释放 |
+
+`read_line` 追加到已有字符串，返回的是这次读入的字节数。空行至少有一个换行字节，只有读到 EOF 且没有新字节时才返回 `Ok(0)`。因此取回 A 后必须 `clear`。它将长度置零，保留容量供未来使用。若后来的行更长，仍可能扩容。`String` 的移动只转移它管理缓冲区的责任，无需逐字节复制整行。
+
+[02 的搜索结果](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#borrow) 能借用一整份稳定的原文。这里若把切片留在窗口里，再试图清空同一份字符串，下一次查看切片时它原来指向的文本就没了。编译器会在修改处拒绝这组冲突的借用。
+
+```compile_fail,E0502
+let mut line = String::from("a\n");
+let kept = line.as_str();
+line.clear();
+assert_eq!(kept, "a\n");
+```
+
+另一种合法选择是 `line.clone()` 后把副本推入窗口。它能让单个读取缓冲区一直留在手边，代价是每行都要复制字符。当前做法把所有权交给窗口，再把淘汰的字符串拿来复用。
+
+<a id="iter"></a>
+
+## 3　同一个 for，拿到的是引用还是值？
+
+先看底层的 `VecDeque`。把 `for` 后面的表达式改一点，元素的类型就随之变化。
+
+```rust
+use std::collections::VecDeque;
+let mut lines = VecDeque::from([String::from("a"), String::from("b")]);
+for line in &lines {                 // line: &String
+    assert_eq!(line.len(), 1);
+}
+for line in &mut lines {             // line: &mut String
+    line.push('\n');
+}
+let mut output = String::new();
+for line in lines {                  // line: String
+    output.push_str(&line);
+}                                    // 每轮结束后释放一个 String
+assert_eq!(output, "a\nb\n");
+```
+
+`for` 会使用 `IntoIterator::into_iter`。它按值接收交给它的对象，这个对象可能是一个引用。标准库对上述三种接收者分别有实现。自定义的 `Window` 是新类型，不会自动继承字段的实现。本项目只提供下面两种所需的访问方式。
+
+- `window.iter()` 借用窗口。返回值的 `Item = &T` 说明每次借出什么。方法的输出引用跟随 `&self` 的借用，`+ '_` 表示让编译器推断返回迭代器的存活约束。只读遍历结束后还能再次使用窗口。
+- `for line in window` 取走整个窗口。`impl<T> IntoIterator for Window<T>` 选择 `Item = T`，再用 `IntoIter` 指定真正执行 `next` 的类型。`into_iter(self)` 把队列移出窗口，交给标准库实现。`write_tail` 正好用这种方式把 `String` 一行一行取走。
+
+最后，`write_all` 尝试写完每行的全部字节，`flush` 将待写内容交给下层。读阶段用 `?` 提前退出时根本不会进入写阶段。若最后刷新时才出错，函数仍需将错误交给调用者。[测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/tests/window.rs) 中的 `Broken` 专门模拟了这条路径。
+
+核对 [BufRead::read_line](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.read_line)、[VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html)、[String::clear](https://doc.rust-lang.org/std/string/struct.String.html#method.clear)、[impl Trait](https://doc.rust-lang.org/reference/types/impl-trait.html) 和 [IntoIterator](https://doc.rust-lang.org/std/iter/trait.IntoIterator.html)。

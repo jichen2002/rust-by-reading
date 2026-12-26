@@ -1,0 +1,8 @@
+[package]
+name = "tail"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# VecDeque 提供两端操作，BufRead 和 Write 把算法与数据来源、去向分开。
+# 三者都在标准库里，文件、管道、内存样本可以共用一份实现。
