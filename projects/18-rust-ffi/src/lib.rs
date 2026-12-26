@@ -58,6 +58,8 @@ pub unsafe extern "C" fn rbr_count_utf8(data: *const u8, len: usize, out: *mut u
         // SAFETY: 先检查了非空和长度上限。内存可读、位于同一分配等条件由调用方保证。
         unsafe { slice::from_raw_parts(data, len) }
     };
+    // from_utf8 校验后借出同一段字节作为 &str，不分配 String。
+    // let … else 让失败路径在这里返回，后面的 text 已经是可用的字符串切片。
     let Ok(text) = str::from_utf8(bytes) else {
         return 2;
     };
@@ -73,6 +75,8 @@ mod tests {
 
     #[test]
     fn c_caller_can_pass_null_for_empty_input_only() {
+        // 用 99 区分“没有写输出”和“写入 0”。下方 &mut count 可转为 *mut usize。
+        // ptr::null() 与 null_mut() 分别构造只读、可写形式的空指针，指向类型由参数推断。
         let mut count = 99;
         // SAFETY: 传入明确由接口处理的空指针分支，非空输出指向局部的 usize。
         unsafe {
@@ -99,6 +103,7 @@ mod tests {
 
     #[test]
     fn line_boundaries_include_nuls_and_unterminated_last_lines() {
+        // \0 表示内嵌零字节，\u{301} 是组合重音。e 与重音合看像一个字，chars 却给出两项。
         for input in [
             "", "\n", "\r\n", "a\0水", "💡\n\n", "a\nb", "a\rb", "e\u{301}",
         ] {

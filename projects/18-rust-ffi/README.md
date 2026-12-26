@@ -28,4 +28,4 @@ lines=2 scalars=11 bytes=15
 
 这是同一个进程中的同步调用。命令行将输入全部读入内存，两边都不会保留指针。接口只用于遵守[头文件约定](c/measure.h)的调用者，无法通过非空检查识别悬垂地址。
 
-运行 `cargo test -p rust-ffi --locked` 可验证成功和失败时的输出、空指针分支及不同的换行方式。阅读顺序为 [布局与调用约定](GUIDE.md#abi)、[裸指针与初始化](GUIDE.md#safety)、[链接](GUIDE.md#build)。
+运行 `cargo test -p rust-ffi --locked` 可验证成功和失败时的输出、空指针分支及不同的换行方式。阅读顺序为 [原始字节与编码检查](GUIDE.md#input)、[布局与调用约定](GUIDE.md#abi)、[裸指针与初始化](GUIDE.md#safety)、[链接](GUIDE.md#build)。

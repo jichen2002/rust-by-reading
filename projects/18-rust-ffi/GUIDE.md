@@ -10,6 +10,33 @@
 | 4 | Rust 返回 C | C 在成功分支得到 11 | 读取局部计数，再扫描字节序列，累计两个 LF |
 | 5 | C 返回 Rust | Rust 得到初始化完成的 `Stats` | 输出三个数字，随后释放向量 |
 
+<a id="input"></a>
+
+### 同一份输入，这次为什么读成字节？
+
+[01 的入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#input) 要直接按词统计，读入 `String` 时就要求文本是合法的 UTF-8。这里要观察 C 怎样转交编码错误，校验留给回调。沿 [`main.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/18-rust-ffi/src/main.rs) 读，注意前后两个 `?` 取出的类型不同。
+
+| 位置 | 成功值 | 失败路径 |
+|---|---|---|
+| `read_to_end(&mut bytes)?;` | `usize`，这次追加了多少字节。分号丢弃数字，向量保留数据 | IO 错误直接从 `main` 返回，可能已追加的部分数据不会交给 C |
+| `measure(&bytes).map_err(…)?` | `Stats`，三个字段都已写完 | 闭包把整数状态码转成 `io::Error`。`2` 匹配编码错误，`other` 绑定其余错误码 |
+
+[`Read::read_to_end`](https://doc.rust-lang.org/std/io/trait.Read.html#method.read_to_end) 也能用于内存中的字节切片。下面特意放一个已有字节，分清“新增字节数”和“向量总长度”。`b"…"` 是字节串，`\xff` 能直接表示十六进制的 FF。
+
+```rust
+use std::io::Read;
+
+let mut source: &[u8] = b"a\xff";
+let mut bytes = vec![b'!'];
+let added = source.read_to_end(&mut bytes).unwrap();
+assert_eq!(added, 2);
+assert_eq!(bytes, b"!a\xff");
+assert!(source.is_empty());
+assert!(str::from_utf8(&bytes).is_err());
+```
+
+这里的 `mut source` 允许读取过程把切片更新为尚未读过的后缀，原字节保持不变。换成[进程测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/18-rust-ffi/tests/cli.rs)里的管道，写完几字节还不足以表示输入结束。父进程在 `write_all` 所在语句末尾释放取出的写端，子进程才有机会读到 EOF，继续调用 `measure`。
+
 <a id="abi"></a>
 
 ### 1　先让双方说清楚同一份数据
