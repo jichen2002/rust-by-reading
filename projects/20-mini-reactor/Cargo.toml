@@ -1,0 +1,9 @@
+[package]
+name = "mini-reactor"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# os-poll 提供操作系统事件队列，net 提供可注册的非阻塞 TCP 类型。
+mio = { version = "1", features = ["os-poll", "net"] }

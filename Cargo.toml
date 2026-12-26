@@ -21,6 +21,7 @@ members = [
     "projects/17-bounded-queue",
     "projects/18-rust-ffi",
     "projects/19-mini-executor",
+    "projects/20-mini-reactor",
 ]
 resolver = "3"
 
