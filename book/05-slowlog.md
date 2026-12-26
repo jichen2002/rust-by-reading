@@ -2,6 +2,8 @@
 
 两次登录同样慢，程序保留最后一次。跟着一行 JSON 从解析走到查询，观察错误在哪里被保留。 [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/05-slowlog)
 
+{{#include links.md}}
+
 {{#include ../projects/05-slowlog/GUIDE.md}}
 
 ## 对照完整源码

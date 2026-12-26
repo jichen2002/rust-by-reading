@@ -1,5 +1,7 @@
 ## 从一行 JSON 到最慢的登录请求
 
+**相关路线**　[错误与短路][r-errors] · [闭包捕获][r-closures] · [宏展开][r-macros] · [测试与边界][r-tests] · [符号与库速查][lookup]
+
 在仓库根目录运行一次查询。
 
 ```sh
@@ -25,7 +27,9 @@ cargo run -q -p slowlog -- query projects/05-slowlog/fixtures/access.ndjson --ro
 
 这个包以 `src/main.rs` 为二进制 crate 的根。`mod input;` 和 `mod query;` 分别把两个文件里的定义放进同一个 crate 的两个子模块。`use` 改变当前作用域里可以直接写哪些名字。例如 `input.rs` 的 `use crate::query::Record;` 从根找到相邻模块的类型，后面就能简写成 `Record`。
 
-`pub(super)` 把访问范围放宽到父模块及其后代。`query::Record` 对 `input` 可见，但它的私有字段仍归 `query` 管理。`input` 可以调用反序列化接口拿到完整记录，`query` 内的测试则可以按字段直接构造它。和 [02 同包的库与命令](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#cli) 对照，这里的 `input` 与 `query` 无须各自编译成单独的库。
+`pub(super)` 把访问范围放宽到父模块及其后代。`query::Record` 对 `input` 可见，但它的私有字段仍归 `query` 管理。`input` 可以调用反序列化接口拿到完整记录，`query` 内的测试则可以按字段直接构造它。和 [02 同包的库与命令][p02-cli] 对照，这里的 `input` 与 `query` 无须各自编译成单独的库。
+
+**回看**　[01 · 用 `use` 缩短路径][p01-notation]
 
 <a id="derive"></a>
 
@@ -52,6 +56,10 @@ Rust 的 `#[…]` 是属性语法。`derive` 后的名字选定派生宏。`use 
 - `#[arg(long)]` 使 `route: String` 成为 `--route` 选项。此字段没有默认值，也没有用 `Option` 包起来，因此必须提供。少了它，`clap` 会先报错退出。
 - `let Command::Query { path, route } = command;` 是解构模式。枚举只有一个变体，这种模式一定匹配，能直接用 `let`。两个字段分别移入局部变量。如果将来再加一个变体，编译器会要求在这里处理新的情况。
 
+**回看**　[03 · 给时长类型实现标准库的 trait][p03-parse]
+
+**接着读**　[13 · 一条规则怎样重复生成字段][p13-expand] · [14 · 从调用方看派生出来的方法][p14-call]
+
 <a id="parse"></a><a id="p05-parse"></a>
 
 ### 2. `from_str` 只收到文本，怎么知道要返回 `Record`？
@@ -67,6 +75,8 @@ Rust 的 `#[…]` 是属性语法。`derive` 后的名字选定派生宏。`use 
 还有一道项目自己的约束。`parse_line` 先看 `line.trim_start().starts_with('{')`，要求输入是对象。结构体派生实现也可能从按字段顺序排列的数组读取数据，所以这里明确排除数组和空白行。`serde::de::Error::custom(…)` 通过 trait 提供的关联函数创建错误。外层 `Err` 和函数签名一起确定了具体错误类型 `serde_json::Error`。接下来仍由 JSON 解析器检查完整语法。
 
 **文件里的第 2 行，为什么报错中还出现了第 1 行？** 用 `invalid.ndjson` 替换命令中的文件名。该文件第 2 行把耗时写成了字符串。`from_str` 每次只收到一行，所以它只能给出本次输入中的位置。知道文件名和物理行号的是调用者 `read_rows`。这两层位置会同时出现在错误消息里。
+
+**对照阅读**　[03 · 指定 `Span` 后怎样推断错误类型][p03-inference] · [07 · 库的 `pub(crate)` 对命令可见吗][p07-cli]
 
 <a id="map"></a>
 
@@ -111,6 +121,10 @@ assert_eq!(skipped, [24, 312]);
 
 最后一条链里，`Result::ok()` 把错误丢掉变成 `None`，`filter_map` 只取 `Some` 中的值。得到一个看似完整的最大值 312，调用者却已经无法知道有一条记录未能解析。`slowlog` 需要对整份日志负责，所以采用第一种收集方式。
 
+**从哪里来**　[03 · 数字解析和单位换算分开检查][p03-error]
+
+**遇到坏数据怎么办**　[08 · 为什么重放不能跳过坏记录][p08-read-limit] · [09 · 用 `ok` 把不同失败合成缺失][p09-capacity] · [11 · 解析错误也能成为迭代器的一项][p11-parse-item] · [21 · 批次求和前，哪个错误会让解析停止][p21-future]
+
 <a id="query"></a>
 
 ### 4. `slowest` 怎么从四行日志中选出 `d4`？
@@ -120,7 +134,7 @@ assert_eq!(skipped, [24, 312]);
 - **借谁的数据？** 两个输入都有借用。只看省略了生命周期的输入，编译器无法判断返回引用应当关联哪一个。`<'a>` 在函数名后声明生命周期参数，出现在 `rows` 和返回值上的两处 `'a` 把它们联系起来。`route` 的借用仍可单独省略，它只需在比较时可用。`'a` 不会延长日志的存活时间。
 - **能否找到？** `Some(&Record)` 代表借到一条记录，`None` 表示空切片或这个路由没有命中。文件错误早在上一层就已处理，进入 `slowest` 的记录全部有效。
 
-对照 02 · minigrep 的 [`filter` 参数推导](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#filter)。这里把字符串切片换成了记录引用，类型仍然要按 `Self::Item` 逐层代入。
+对照 02 · minigrep 的 [`filter` 参数推导][p02-filter]。这里把字符串切片换成了记录引用，类型仍然要按 `Self::Item` 逐层代入。
 
 | 位置 | 类型 | 原因 |
 |---|---|---|
@@ -158,6 +172,8 @@ assert_eq!(skipped, [24, 312]);
 | `parsed.map_err(…)` | `Err` 时立即调用一次 | 保留 `Record`，替换错误类型 |
 | `hit.and_then(…)` | `Some` 时立即调用一次，闭包自己也返回 `Option` | 两步都可能找不到内容，最后仍是一层 `Option` |
 
+**接着读**　[22 · 拆开超时和业务失败两层 `Result`][p22-layers]
+
 <a id="and-then"></a>
 
 **如果只想知道编号里 `d` 后面的部分呢？** 找记录可能失败，去掉前缀也可能失败。下面把记录简化为 ID 文本，使两步的嵌套清晰可见。
@@ -177,6 +193,8 @@ assert_eq!(parsed.map(|ms| ms >= 300), Ok(true));
 
 若想区分“记录本来就没有”和“有记录，但 ID 没这个前缀”，保留两层 `Option` 有意义。只关心最终有没有后缀时，`and_then` 更直接。`Result::and_then` 也能串联两个可能失败的步骤，前一步成功才执行后一步，两步错误类型需要一致。`read_rows` 中读取和解析的底层错误不同，因此先后分别用 `map_err` 转成 `LoadError`。
 
+**接着读**　[10 · 成功但没有输出用 `Ok(None)` 表示][p10-execute]
+
 <a id="reduce"></a>
 
 **另一个问题是登录请求一共用了多少毫秒。** `fold` 把初值和下一项交给闭包，每次把返回值作为下次的累加器。下面用元组保存路由和耗时，`.0` 和 `.1` 分别访问第一个和第二个字段。
@@ -191,6 +209,8 @@ assert_eq!(total, 648);
 ```
 
 `filter` 和 `map` 等待下游驱动，`fold` 主动遍历。`map` 直接接收迭代器元素 `&(&str, u64)`，它无须再额外借用一层。`sum` 初始为 `0_u128`，依次变成 24、336、648。这里用较宽的整数累计 `u64` 耗时。没有命中时闭包一次也不会运行，结果就是初值 0。
+
+**接着读**　[11 · 用 `Cell` 记录实际取过几项][p11-inspect]
 
 <a id="capture-self"></a>
 
@@ -218,6 +238,8 @@ assert_eq!(report.limit(None), 312);
 
 `||` 中间没有参数。`self` 来自周围的方法，类型是 `&Report`。闭包只需借用环境来调用 `&self` 方法。`Some(250)` 时 `unwrap_or_else` 直接返回 250，只有 `None` 才会扫描耗时。换成 `preferred.unwrap_or(self.default_limit())`，实参会在调用 `unwrap_or` 前就求值，已有阈值时也会遍历一遍向量。
 
+**对照阅读**　[02 · 从 `Item = &str` 推出 `&&str`][p02-filter] · [06 · 按值捕获也可能实现 `Fn`][p06-capture]
+
 <a id="output"></a><a id="p05-output"></a>
 
 ### 6. 最后一行 JSON 和三类错误
@@ -226,7 +248,7 @@ assert_eq!(report.limit(None), 312);
 
 `to_writer` 按值接收一个实现 `Write` 的写入器。`&mut out` 本身也能充当写入器，因此这次调用只借用 `out`。之后还能用 `writeln!(out)?` 补换行，再用 `out.flush()?` 检查缓冲数据是否成功交给底层写入器。写入途中失败时，之前已写出去的字节可能仍然可见。
 
-`run` 的返回值是 `Result<(), Box<dyn Error>>`。不同步骤的错误都实现标准库的 `Error` trait。`Box` 负责拥有具体错误，`dyn Error` 让调用者通过共同接口处理不同类型。06 · pargrep 会进一步解释这种装箱方式。
+`run` 的返回值是 `Result<(), Box<dyn Error>>`。不同步骤的错误都实现标准库的 `Error` trait。`Box` 负责拥有具体错误，`dyn Error` 让调用者通过共同接口处理不同类型。对照 [06 · 把不同类型的闭包装进同一条队列][p06-job]，看换成 `dyn FnOnce()` 后怎样取出任务并调用。
 
 | 失败位置 | 原始错误 | 何处补充信息 |
 |---|---|---|
@@ -247,6 +269,8 @@ let rows = match input::load(&path) {
 
 最后回到 `main`。`eprintln!("slowlog: {error}")` 使用 `Display` 的可读描述。`LoadError::source` 还允许程序取回底层错误。它的 `Option<&(dyn Error + 'static)>` 中，外层引用的有效期由 `&self` 推断，里面的 `'static` 约束具体错误类型。它没有承诺调用者可以在 `LoadError` 销毁后继续使用这份借用。
 
+**接着读**　[10 · 缺少分隔符和写入空串的区别][p10-split] · [13 · 字段切片怎样写成 JSON][p13-fields-json] · [13 · 用 `&mut *out` 临时借出写入器][p13-reborrow] · [14 · 编译期和运行期的问号各自返回给谁][p14-error-stages]
+
 <a id="testing"></a>
 
 ### 测试为什么有的写在源文件里，有的放在 tests 目录？
@@ -255,7 +279,7 @@ let rows = match input::load(&path) {
 |---|---|---|
 | `src/input.rs` 的 `#[cfg(test)] mod tests` | `super` 指父模块 `input`，`use super::*` 引入其中可见的名字，包括私有函数 | 给 `read_rows` 传字节切片，区分读行时的编码错误和随后解析 JSON 的错误 |
 | `src/main.rs` 的同名子模块 | 这里 `super` 指根模块，可直接调用私有的 `run` | 传入长度为零的可写字节切片，迫使 JSON 写入失败，再核对错误类型 |
-| [`tests/cli.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/tests/cli.rs) | 由 Cargo 单独编译，无法用 `super` 进入被测程序。沿用 [01 的进程测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#process-test) | 参数不全时由 clap 退出，状态码为 2。参数齐全但文件打不开时进入 `run`，状态码为 1 |
+| [`tests/cli.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/tests/cli.rs) | 由 Cargo 单独编译，无法用 `super` 进入被测程序。沿用 [01 的进程测试][p01-process-test] | 参数不全时由 clap 退出，状态码为 2。参数齐全但文件打不开时进入 `run`，状态码为 1 |
 
 `#[cfg(test)]` 在编译时决定是否包含这个模块，`#[test]` 则标记测试框架要运行的函数。两者分工不同。再看 `input.rs` 中的原始字符串。普通字符串里的双引号要转义，原始字符串用带 `#` 的分隔符把 JSON 的引号留在文本里。反斜杠也会原样保留。
 
@@ -269,8 +293,44 @@ assert_eq!("\n".len(), 1);
 
 字面量的写法只影响 Rust 如何构造字符串。传入 `parse_line` 时，两种写法交出的字节相同，示例里的 JSON 都缺少 `route` 和 `elapsed_ms`，仍会被拒绝。
 
+**回看**　[02 · 内容一样，怎么确认切片来自原文][p02-tests] · [04 · 让刷新失败，观察错误能否传出][p04-io-test]
+
+**接着读**　[08 · 让日志目录活过三次服务启动][p08-restart-test]
+
 ### 核对依据
 
 - [Cargo 的 feature](https://doc.rust-lang.org/cargo/reference/features.html) · [clap 的派生宏与子命令](https://docs.rs/clap/latest/clap/_derive/_tutorial/index.html#subcommands) · [serde 的派生宏](https://serde.rs/derive.html)
 - [`serde_json::from_str`](https://docs.rs/serde_json/latest/serde_json/fn.from_str.html) · [`serde_json::to_writer`](https://docs.rs/serde_json/latest/serde_json/fn.to_writer.html) · [`BufRead::lines`](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.lines)
 - [`Result` 与收集迭代器](https://doc.rust-lang.org/std/result/#collecting-into-result) · [`Option::and_then`](https://doc.rust-lang.org/std/option/enum.Option.html#method.and_then) · [`Iterator::fold`](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.fold) · [`Error::source`](https://doc.rust-lang.org/std/error/trait.Error.html#method.source)
+
+[lookup]: ../../READING.md#lookup
+[p01-notation]: ../01-textstat/GUIDE.md#notation
+[p01-process-test]: ../01-textstat/GUIDE.md#process-test
+[p02-cli]: ../02-minigrep/GUIDE.md#cli
+[p02-filter]: ../02-minigrep/GUIDE.md#filter
+[p02-tests]: ../02-minigrep/GUIDE.md#tests
+[p03-error]: ../03-spanfmt/GUIDE.md#error
+[p03-inference]: ../03-spanfmt/GUIDE.md#inference
+[p03-parse]: ../03-spanfmt/GUIDE.md#parse
+[p04-io-test]: ../04-tail/GUIDE.md#io-test
+[p06-capture]: ../06-pargrep/GUIDE.md#capture
+[p06-job]: ../06-pargrep/GUIDE.md#job
+[p07-cli]: ../07-httpcheck/GUIDE.md#cli
+[p08-read-limit]: ../08-kvserve/GUIDE.md#read-limit
+[p08-restart-test]: ../08-kvserve/GUIDE.md#restart-test
+[p09-capacity]: ../09-lru-cache/GUIDE.md#capacity
+[p10-execute]: ../10-treefs/GUIDE.md#execute
+[p10-split]: ../10-treefs/GUIDE.md#split
+[p11-inspect]: ../11-iterkit/GUIDE.md#inspect
+[p11-parse-item]: ../11-iterkit/GUIDE.md#parse-item
+[p13-expand]: ../13-logmacro/GUIDE.md#expand
+[p13-fields-json]: ../13-logmacro/GUIDE.md#fields-json
+[p13-reborrow]: ../13-logmacro/GUIDE.md#reborrow
+[p14-call]: ../14-derive-builder/GUIDE.md#call
+[p14-error-stages]: ../14-derive-builder/GUIDE.md#error-stages
+[p21-future]: ../21-mini-runtime/GUIDE.md#future
+[p22-layers]: ../22-mini-service/GUIDE.md#layers
+[r-closures]: ../../READING.md#r-closures
+[r-errors]: ../../READING.md#r-errors
+[r-macros]: ../../READING.md#r-macros
+[r-tests]: ../../READING.md#r-tests

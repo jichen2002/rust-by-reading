@@ -4,6 +4,8 @@
 
 [中文导读](GUIDE.md) · [参数和入口](src/main.rs) · [文件与错误](src/input.rs) · [记录与查询](src/query.rs) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[错误与短路](../../READING.md#r-errors) · [闭包捕获](../../READING.md#r-closures) · [宏展开](../../READING.md#r-macros) · [测试与边界](../../READING.md#r-tests) · [知识速查](../../READING.md#lookup)
+
 ## 一次查询
 
 [access.ndjson](fixtures/access.ndjson) 有四行，每行是一个独立的 JSON 对象。`elapsed_ms` 表示请求耗时，单位为毫秒。
@@ -75,10 +77,10 @@ slowlog: projects/05-slowlog/fixtures/invalid.ndjson:2: 解析失败: invalid ty
 ## 源码阅读顺序
 
 1. [从依赖到派生宏](GUIDE.md#derive)　对照 [Cargo.toml](Cargo.toml)、`Cli` 和 `Record`，分清 `clap`、`serde`、`serde_json` 的职责。
-2. [解析一行](GUIDE.md#parse)　`from_str` 怎么知道要构造哪种类型？`?` 在闭包里会从哪里返回？
-3. [传播首个错误](GUIDE.md#map)　对照 `collect`、`filter_map`，观察一个坏字段怎样影响整次查询。
+2. [解析一行](GUIDE.md#parse)　`from_str` 怎么知道要构造哪种类型？[`?` 在闭包里会从哪里返回](GUIDE.md#map)？
+3. [传播首个错误](GUIDE.md#collect)　对照 `collect`、`filter_map`，观察一个坏字段怎样影响整次查询。
 4. [选出原记录](GUIDE.md#query)　`filter` 和 `max_by_key` 的闭包为什么都接收 `&&Record`？返回值借用了谁？
-5. [读懂同名方法与闭包](GUIDE.md#fold)　对照 `map`、`and_then`、`fold` 和捕获 `self` 的零参数闭包。
+5. [读懂同名方法与闭包](GUIDE.md#fold)　对照 `map`、[`and_then`](GUIDE.md#and-then)、[`fold`](GUIDE.md#reduce) 和[捕获 `self` 的零参数闭包](GUIDE.md#capture-self)。
 6. [写出答案](GUIDE.md#output)　`Option<&Record>` 怎样编码为 JSON？三种来源的错误怎样到达入口？
 
 在仓库根目录运行 `cargo test -p slowlog --locked`，可以同时验证文件解析、查询借用、输出失败和命令行退出状态。
