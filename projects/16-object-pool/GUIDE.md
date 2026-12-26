@@ -1,12 +1,14 @@
 ## 跟随两个字符串离开对象池，再回到池里
 
+**相关路线**　[生命周期][r-lifetime] · [闭包捕获][r-closures] · [守卫与析构][r-guards] · [符号与库速查][lookup]
+
 [query.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/src/query.rs) 中的 `append_pair` 处理 `tag=a&b` 时，先得到 `tag`，再得到 `a%26b`，最后写到输出。两个临时字符串在写入前都要保持有效。要是第二个拿不到，第一个怎么回去？
 
 <a id="checkout"></a>
 
 ### 1　`checkout` 借了池，却取走了对象
 
-打开 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/src/lib.rs)。`Pool<T>` 的 `free` 是 `RefCell<Vec<T>>`。向量像栈一样保存空闲对象。`RefCell` 让方法能通过 `&self` 短暂申请向量的独占访问，约束由运行时检查。对照 [10 的目录树](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow)，在那里守卫保护节点的内容，这里只需保护空闲列表。
+打开 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/src/lib.rs)。`Pool<T>` 的 `free` 是 `RefCell<Vec<T>>`。向量像栈一样保存空闲对象。`RefCell` 让方法能通过 `&self` 短暂申请向量的独占访问，约束由运行时检查。对照 [10 的目录树][p10-borrow]，在那里守卫保护节点的内容，这里只需保护空闲列表。
 
 ```text
 let value = self.free.borrow_mut().pop()?;
@@ -41,6 +43,8 @@ fn component<'p>(pool: &'p Pool<String>, input: &str)
 
 `component` 在 `checkout()` 后写 `.ok_or("没有空闲缓冲区")?`，先把 `Option` 转成 `Result`，再让 `?` 传播错误。前面的 `pop()?` 返回 `None`，这里则返回 `Err(...)`。同一个符号读取的是所在函数允许传播的那类结果。
 
+**对照阅读**　[02 · 一行代码改变借用的最后使用点][p02-last-use] · [17 · 返回的锁守卫应该跟谁同寿命][p17-guard-lifetime]
+
 <a id="deref"></a>
 
 ### 3　`Guard` 没有定义 `push`，为什么可以调用？
@@ -66,6 +70,8 @@ let mut out = String::new();
 out.push_str(&text);
 assert_eq!(out, "tag=");
 ```
+
+**回看**　[15 · 有效长度决定能借出多长的切片][p15-slice]
 
 <a id="drop"></a><a id="p16-drop"></a>
 
@@ -97,6 +103,10 @@ assert_eq!(owned.capacity(), capacity);
 
 `(self.pool.reset)(&mut value)` 调用类型为 `fn(&mut T)` 的函数指针字段。小写 `fn` 表示函数指针，不能存放带捕获环境的闭包。这里传入 `String::clear`，它清空逻辑长度并保留分配的容量。最后 `push` 把对象送回空闲列表。
 
+**回看**　[15 · 离开作用域时只析构有效元素][p15-drop]
+
+**接着读**　[22 · 排队算不算超时，许可何时归还][p22-order] · [23 · 恢复原路径时为什么也要用 `take`][p23-tls]
+
 <a id="fn-pointer"></a>
 
 #### 为什么测试还可以把闭包传给函数指针？
@@ -120,10 +130,23 @@ reset(&mut count);
 assert_eq!(count, 0);
 ```
 
-对照 [06 的闭包捕获](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/GUIDE.md#capture)。`Fn`、`FnMut`、`FnOnce` 描述闭包如何被调用，小写 `fn` 指明这里实际保存的类型。如果希望每个池都能保存自己的初始值，一种做法是让池再接收类型参数 `F: Fn(&mut T)`，在字段里保存整个 `F`。本例只用固定的清理函数。
+对照 [06 的闭包捕获][p06-capture]。`Fn`、`FnMut`、`FnOnce` 描述闭包如何被调用，小写 `fn` 指明这里实际保存的类型。如果希望每个池都能保存自己的初始值，一种做法是让池再接收类型参数 `F: Fn(&mut T)`，在字段里保存整个 `F`。本例只用固定的清理函数。
 
 这个约定要求重置函数不会 panic。`clear` 不保证擦除内存中的旧字节，池也可能一直保留处理大输入时增长的容量。`mem::forget` 和进程直接中止都能跳过析构，不能把一定运行析构当成内存安全的前提。
 
 ### 核对依据
 
 [Drop](https://doc.rust-lang.org/std/ops/trait.Drop.html) · [析构作用域](https://doc.rust-lang.org/reference/destructors.html#drop-scopes) · [Deref](https://doc.rust-lang.org/std/ops/trait.Deref.html) · [DerefMut](https://doc.rust-lang.org/std/ops/trait.DerefMut.html) · [Option::take](https://doc.rust-lang.org/std/option/enum.Option.html#method.take) · [String::clear](https://doc.rust-lang.org/std/string/struct.String.html#method.clear)
+
+[lookup]: ../../READING.md#lookup
+[p02-last-use]: ../02-minigrep/GUIDE.md#last-use
+[p06-capture]: ../06-pargrep/GUIDE.md#capture
+[p10-borrow]: ../10-treefs/GUIDE.md#borrow
+[p15-drop]: ../15-mini-vec/GUIDE.md#drop
+[p15-slice]: ../15-mini-vec/GUIDE.md#slice
+[p17-guard-lifetime]: ../17-bounded-queue/GUIDE.md#guard-lifetime
+[p22-order]: ../22-mini-service/GUIDE.md#order
+[p23-tls]: ../23-mini-tracing/GUIDE.md#tls
+[r-closures]: ../../READING.md#r-closures
+[r-guards]: ../../READING.md#r-guards
+[r-lifetime]: ../../READING.md#r-lifetime

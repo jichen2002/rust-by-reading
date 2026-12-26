@@ -2,6 +2,8 @@
 
 守卫怎样借用池、解引用并在提前返回时归还对象？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/16-object-pool)
 
+{{#include links.md}}
+
 {{#include ../projects/16-object-pool/GUIDE.md}}
 
 ## 对照完整源码

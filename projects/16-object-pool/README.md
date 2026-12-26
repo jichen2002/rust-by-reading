@@ -4,6 +4,8 @@
 
 [对象池和 Guard](src/lib.rs) · [实际调用](src/query.rs) · [命令行入口](src/main.rs) · [中文导读](GUIDE.md) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[生命周期](../../READING.md#r-lifetime) · [闭包捕获](../../READING.md#r-closures) · [守卫与析构](../../READING.md#r-guards) · [知识速查](../../READING.md#lookup)
+
 ## 一次编码
 
 在仓库根目录运行。
