@@ -56,6 +56,7 @@
 | 06 · pargrep | 分开讲捕获方式与 `Fn`、`FnMut`、`FnOnce`。拆解 `Box<dyn FnOnce() + Send + 'static>`。对照 `&'static str`、`T: 'static` 和 `static` 声明。 |
 | 07 · httpcheck | 从一次请求讲到多个任务。区分构造 Future、提交任务、轮询、挂起和取消。拆开 `.await?` 和 `Future<Output = T>`。 |
 | 08 · kvserve | 从一条请求追到持久化和响应，解释参数解构、匹配守卫、`impl IntoResponse`、同步与异步边界、并发和退出。 |
+| 09 · lru-cache | 为什么用 `&str` 就能查 `String` 键？哪些方法才需要 `K: Clone`？ |
 
 带生命周期的签名要说明借用之间的关系与省略规则。`'a` 不会延长对象寿命，`T: 'static` 也不要求值实际存活到进程退出。只有当场景需要时，才补充 `for<'a>`、`?Sized`、常量泛型和完全限定语法等旁注。
 

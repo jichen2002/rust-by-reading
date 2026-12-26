@@ -4,7 +4,7 @@
 
 每个项目都给出一份输入、精确输出、带中文注释的源码和一条失败路径。**只读即可**。点程序名看它做什么，点「导读」沿着一次执行看变量如何变化，点「源码」直接进入实现。
 
-## 阅读路线与概念索引
+## 第一阶段　从八个应用读懂基础语法
 
 | 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
 |---|---|---|---|
@@ -16,6 +16,12 @@
 | [06 · pargrep](projects/06-pargrep/) | 用固定数量的线程搜索多个文件 | [导读](projects/06-pargrep/GUIDE.md) · [源码](projects/06-pargrep/src/) | [闭包](projects/06-pargrep/GUIDE.md#capture) · [`'static`](projects/06-pargrep/GUIDE.md#static) · [动态分发](projects/06-pargrep/GUIDE.md#job) · [退出](projects/06-pargrep/GUIDE.md#shutdown) |
 | [07 · httpcheck](projects/07-httpcheck/) | 并发检查 HTTP 服务 | [导读](projects/07-httpcheck/GUIDE.md) · [源码](projects/07-httpcheck/src/) | [Future 与 .await](projects/07-httpcheck/GUIDE.md#future) · [任务](projects/07-httpcheck/GUIDE.md#tasks) · [并发上限](projects/07-httpcheck/GUIDE.md#limit) · [取消](projects/07-httpcheck/GUIDE.md#cancel) |
 | [08 · kvserve](projects/08-kvserve/) | 提供可恢复的 HTTP 键值存储 | [导读](projects/08-kvserve/GUIDE.md) · [源码](projects/08-kvserve/src/) | [所有权](projects/08-kvserve/GUIDE.md#memory) · [日志重放](projects/08-kvserve/GUIDE.md#journal) · [Axum 与通道](projects/08-kvserve/GUIDE.md#http) · [关闭](projects/08-kvserve/GUIDE.md#shutdown) |
+
+## 第二阶段　从组件读懂 Rust 的抽象机制
+
+| 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
+|---|---|---|---|
+| [09 · lru-cache](projects/09-lru-cache/) | 小容量 LRU 缓存 | [导读](projects/09-lru-cache/GUIDE.md) · [源码](projects/09-lru-cache/src/) | [泛型约束](projects/09-lru-cache/GUIDE.md#bounds) · [Borrow 与 ?Sized](projects/09-lru-cache/GUIDE.md#borrow) · [字段借用](projects/09-lru-cache/GUIDE.md#fields) |
 
 ## 从一个问题开始
 

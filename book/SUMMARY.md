@@ -8,3 +8,7 @@
 - [pargrep · 把搜索任务交给工作线程](06-pargrep.md)
 - [httpcheck · 限制同时在途的 HTTP 请求](07-httpcheck.md)
 - [kvserve · 一次写入，重启后还能读到吗？](08-kvserve.md)
+
+# 第二阶段　从组件读懂 Rust 的抽象机制
+
+- [lru-cache · 用借来的路径查路由](09-lru-cache.md)

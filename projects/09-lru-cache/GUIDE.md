@@ -1,0 +1,76 @@
+## 跟着一次 GET 看泛型参数如何确定
+
+[入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/src/main.rs) 先从标准输入读入两条路由。`line` 是本轮拥有的 `String`，`split_whitespace` 交出的字段都借自它。下一轮读新的行时，旧的 `line` 就释放了。写入时用 `to_owned` 保存字符串，查询时却直接传 `key: &str`。为什么同一个缓存能接受两种写法？
+
+<a id="bounds"></a>
+
+### 1　同一个类型，方法可以有不同要求
+
+先在 [库](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/src/lib.rs) 里看两份 `impl`。借用 [04 泛型窗口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#generic) 的读法，`impl<K, V>` 声明两个类型名，`LruCache<K, V>` 把名字代入缓存。命令行的 `LruCache::<String, String>::new(…)` 同时把 K 和 V 选成 `String`。两个位置碰巧用了同一类型，库也允许它们不同。
+
+| 所在位置 | 编译器需要知道什么 | 哪一步需要这项能力 |
+|---|---|---|
+| `struct LruCache<K, V>` | 能存放键和值 | 定义字段时还没有比较、散列或复制 |
+| `impl<K, V>` | 无额外限制 | 建立空表、遍历队列 |
+| `impl<K: Hash + Eq, V>` | K 同时提供散列和相等判断 | 定位候选项并辨别键是否相同 |
+| `put` 的 `where K: Clone` | 可以从一个键得到另一个拥有的键 | 新键要进入哈希表和队列两个容器 |
+| `get<Q>` 的 `where` | 存入的键和查询参数能用同一种表示比较 | 通过切片查找，命中后再移动队列中的键 |
+
+`get<Q>` 引入了第三个参数，每次调用都可以选不同的 Q。`V` 从头到尾没有额外限制。写入时按值移入，读取时借出，淘汰时按值移出。若在整个结构体上加 `V: Clone`，测试中只能移动的 `Handle` 就无法作为值，虽然没有任何操作需要复制它。
+
+`NonZeroUsize` 表示容量已经大于零。后面若发现已满，就能断定队列中至少有一项。容量来自运行时命令行，所以作为普通字段保存。若要让容量也参与类型检查，可以用常量泛型。下面的两个数组即使元素类型相同，长度不同也会得到不同的类型。
+
+```rust
+struct Slots<T, const N: usize>([Option<T>; N]);
+fn capacity<T, const N: usize>(_: &Slots<T, N>) -> usize { N }
+let small = Slots([Some("login"), None]);
+assert_eq!(capacity(&small), 2);
+```
+
+`const N: usize` 声明编译时的值参数，`Slots<T, N>` 把类型和值一起传进去。无法直接拿运行时解析的容量去填这个 N。
+
+<a id="borrow"></a>
+
+### 2　把 K、V、Q 换成实际类型
+
+读 `cache.get(key)` 时，已知 `K = String`、`V = String`。形参要求 `&Q`，实参是 `&str`，所以 `Q = str`。依次代入约束。
+
+1. `K: Borrow<Q>` 变成 `String: Borrow<str>`。标准库为 `String` 提供了这种借法。调用 `borrow` 时只需给出指向同一段字节的切片。
+2. `Q: Hash + Eq` 使哈希表能直接用查询词算出散列并检查相等。`Borrow` 还要求拥有形式和借用形式的相等、散列等行为一致。例如忽略大小写的键若直接借成按大小写比较的 `str`，就可能到错误的位置找键。
+3. 普通泛型参数默认带有 `Sized`，要求其值的大小在编译时已知。`str` 的字节长度只能运行时知道，`?Sized` 放宽默认要求。有固定大小的 `&str` 可以按值传参。`?Sized` 也仍允许 `u32` 这类定长类型。
+
+若只需要把一个值看作另一种表示，`AsRef` 通常就够了。这里还要跨表示查哈希表，因此使用 `Borrow`。把查询写成同样使用标准库的独立例子，可以看到两次调用的 Q 不同。
+
+```rust
+use std::collections::HashMap;
+let table = HashMap::from([(String::from("/login"), 7)]);
+let owned = String::from("/login");
+assert_eq!(table.get::<String>(&owned), Some(&7));
+assert_eq!(table.get::<str>(owned.as_str()), Some(&7));
+```
+
+`put` 内部的 `self.get(&key)` 用的正是第一种形式。标准库为类型提供借为自身的实现。命令行里的查询使用第二种形式，无须为了查表再创建一个 `String`。
+
+<a id="fields"></a>
+
+### 3　get 借出值时，为什么还能改顺序？
+
+| 命令结束后 | 队首到队尾 | 发生的事 |
+|---|---|---|
+| `PUT /login …` | /login | 新键放在队尾 |
+| `PUT /cart …` | /login、/cart | 达到上限 |
+| `GET /login` | /cart、/login | 找到下标 0，移出该键，再放到队尾 |
+| `PUT /pay …` | /login、/pay | 从队首取走 /cart，再从表里移出对应值 |
+| `GET /cart` | /login、/pay | 表里没有，`?` 提前交回 `None` |
+
+`let value = self.values.get(key)?` 取得 `&V`。此时对 `self.values` 的共享借用还在。编译器可以区分两个字段，允许接下来独占地修改 `self.order`。如果此时调用一个要求 `&mut self` 的辅助方法，就会要求独占整个缓存，和仍要返回的 `value` 冲突。
+
+`position` 是消费迭代器的方法，闭包参数为 `&K`，通过 `k.borrow() == key` 比较借用形式。查到下标后，迭代器结束，队列可以执行 `remove`。它交回拥有的 K，`push_back` 再取走它。命中过程中只移动键，不调用 `clone`。两个 `expect` 对应库维护的内部条件，普通的未命中在进入队列逻辑前就返回了。
+
+从调用者看，`get(&mut self, key: &Q) -> Option<&V>` 的返回引用依照方法省略规则跟随接收者。可将借用关系读成 `get<'a, 'q>(&'a mut self, key: &'q Q) -> Option<&'a V>`，这里沿用原来的 Q 和约束。查询词可以先释放，但若后面还要用这个值，就不能在中途再次可变借用缓存。新一次写入可能正好淘汰它。
+
+### 4　这套表示的代价
+
+哈希表按通常情形能很快确定命中。定位队列中的旧键却可能比较全部 n 个键，移除中间项也可能搬移其他元素。即便每次比较只花常数时间，命中和覆盖仍可能花 O(n) 时间。命令行还要计算字符串散列。追求常数时间的顺序更新时，可以让表存节点位置，用双向链接维护顺序，那又需要维护节点回收和链接一致性。
+
+核对 [Borrow 的语义约定](https://doc.rust-lang.org/std/borrow/trait.Borrow.html)、[HashMap::get](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.get)、[VecDeque::remove](https://doc.rust-lang.org/std/collections/struct.VecDeque.html#method.remove) 和 [常量泛型](https://doc.rust-lang.org/reference/items/generics.html#const-generics)。

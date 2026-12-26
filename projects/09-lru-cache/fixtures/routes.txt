@@ -1,0 +1,6 @@
+PUT /login 10.0.0.1
+PUT /cart 10.0.0.2
+GET /login
+PUT /pay 10.0.0.3
+GET /cart
+GET /pay
