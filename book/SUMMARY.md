@@ -6,3 +6,4 @@
 - [tail · 用泛型窗口保留最后 N 行](04-tail.md)
 - [slowlog · 从 JSON 日志找出最慢请求](05-slowlog.md)
 - [pargrep · 把搜索任务交给工作线程](06-pargrep.md)
+- [httpcheck · 限制同时在途的 HTTP 请求](07-httpcheck.md)

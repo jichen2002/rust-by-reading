@@ -25,7 +25,7 @@ cargo run --quiet -p textstat < projects/01-textstat/fixtures/mixed.txt
 cargo test --workspace --locked
 ```
 
-仓库使用 Cargo workspace。每个项目在 `projects/` 下有自己的 `Cargo.toml` 和入口。上面的 `-p textstat` 选择要运行的包。01–04 和 06 只依赖标准库。05 引入 clap、serde 和 serde_json。首次编译含第三方依赖的包时，Cargo 会按仓库中的 `Cargo.lock` 下载依赖。
+仓库使用 Cargo workspace。每个项目在 `projects/` 下有自己的 `Cargo.toml` 和入口。上面的 `-p textstat` 选择要运行的包。01–04 和 06 只依赖标准库。05 引入 clap、serde 和 serde_json。07 使用 Tokio 与 reqwest，在本机演示 HTTP 并发检查。首次编译含第三方依赖的包时，Cargo 会按仓库中的 `Cargo.lock` 下载依赖。
 
 安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后可运行 `mdbook build`，用浏览器打开 `target/book/index.html`，在同一页对照源码与讲解。`mdbook test` 检查能独立编译的 Rust 示例。依赖同包其他模块或外部 crate 的完整源码由 Cargo 在工作区内编译测试。
 
@@ -39,7 +39,7 @@ cargo test --workspace --locked
 | [04 · tail](projects/04-tail/) | 从文件或管道保留末尾 N 行 | [导读](projects/04-tail/GUIDE.md) · [源码](projects/04-tail/src/) | [泛型与 where](projects/04-tail/GUIDE.md#generic) · [复用缓冲区](projects/04-tail/GUIDE.md#buffer) · [三种遍历](projects/04-tail/GUIDE.md#iter) |
 | [05 · slowlog](projects/05-slowlog/) | 按路由查询最慢请求 | [导读](projects/05-slowlog/GUIDE.md) · [源码](projects/05-slowlog/src/) | [派生宏](projects/05-slowlog/GUIDE.md#derive) · [错误传播](projects/05-slowlog/GUIDE.md#map) · [查询](projects/05-slowlog/GUIDE.md#query) · [函数式组合](projects/05-slowlog/GUIDE.md#fold) |
 | [06 · pargrep](projects/06-pargrep/) | 用固定数量的线程搜索多个文件 | [导读](projects/06-pargrep/GUIDE.md) · [源码](projects/06-pargrep/src/) | [闭包](projects/06-pargrep/GUIDE.md#capture) · [`'static`](projects/06-pargrep/GUIDE.md#static) · [动态分发](projects/06-pargrep/GUIDE.md#job) · [退出](projects/06-pargrep/GUIDE.md#shutdown) |
-| 07 · httpcheck | 并发检查 HTTP 服务 | 规划中 | |
+| [07 · httpcheck](projects/07-httpcheck/) | 并发检查 HTTP 服务 | [导读](projects/07-httpcheck/GUIDE.md) · [源码](projects/07-httpcheck/src/) | [Future 与 .await](projects/07-httpcheck/GUIDE.md#future) · [任务](projects/07-httpcheck/GUIDE.md#tasks) · [并发上限](projects/07-httpcheck/GUIDE.md#limit) · [取消](projects/07-httpcheck/GUIDE.md#cancel) |
 | 08 · kvserve | 提供可恢复的 HTTP 键值存储 | 规划中 | |
 
 编写和维护要求见 [AGENTS.md](AGENTS.md)。

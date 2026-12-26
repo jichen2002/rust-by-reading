@@ -1,0 +1,15 @@
+[package]
+name = "httpcheck"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 只请求本机明文 HTTP 服务，关闭 reqwest 的默认功能，包括 TLS。
+reqwest = { version = "0.12.28", default-features = false }
+# 延续第 05 篇的 JSON 解析方式。derive 让结构体可以派生 Deserialize。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# rt 和 macros 支持单线程运行时、异步入口与 select!，signal 监听 Ctrl+C。
+# time 提供计时器，样例和测试还会用 net、io-util 读写异步 TCP 连接。
+tokio = { version = "1", features = ["rt", "macros", "signal", "time", "net", "io-util"] }

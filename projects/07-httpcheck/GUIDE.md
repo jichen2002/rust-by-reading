@@ -1,0 +1,215 @@
+## 沿着一条 503 读到任务退出
+
+[样例服务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/examples/local_service.rs) 的 `/unavailable` 路径立即发送 `503 Service Unavailable`，`/slow` 则要等两秒。检查程序给每个请求 300 毫秒。先跟踪 `busy` 这一行，看看它为何能带着状态码从子任务一路回到标准输出。
+
+<a id="request"></a>
+
+## 1　`.await?` 先等什么，又检查什么？
+
+打开 [probe.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/src/probe.rs)，先读 `status`。这个函数借客户端，用掉一个 URL。等待完成后，要么交出一个状态码，要么交出一次请求错误。
+
+```text
+async fn status(client: &Client, url: Url) -> reqwest::Result<StatusCode> {
+    let response = client.get(url).send().await?;
+    Ok(response.status())
+}
+```
+
+这里的 `async fn` 容易误读。箭头右边写的是**等待完成后得到的类型**。直接调用 `status(client, url)` 得到一个具体类型由编译器生成的值。用它实现的接口来描述，就是 `impl Future<Output = reqwest::Result<StatusCode>>`。`Future` 是标准库的 trait，`Output` 是它的关联类型。`Output = ...` 在约束类型，和给局部变量赋值无关。
+
+`reqwest::Result<T>` 是 `Result<T, reqwest::Error>` 的别名。把函数体里那一行按从左到右的顺序拆开，先观察 `?` 之前的类型。
+
+| 当前表达式 | 得到什么 | 这一步做了什么 |
+|---|---|---|
+| `client.get(url)` | `reqwest::RequestBuilder` | 借客户端，取走本次 URL，描述一次 GET |
+| `builder.send()` | `impl Future<Output = reqwest::Result<reqwest::Response>>` | 消耗构造器，返回一个将来能产出请求结果的值 |
+| `sending.await` | `Result<Response, reqwest::Error>` | 在当前任务里驱动请求，等到成功或失败 |
+| `result?` | 成功时为 `Response` | 否则从 `status` 提前返回错误 |
+| `response.status()` | `StatusCode` | 借响应取出可独立保存的状态码 |
+
+按这些名字写成普通控制流，下面几行可以放回 `status` 函数体，替换原来的两行。
+
+```text
+let builder = client.get(url);
+let sending = builder.send();
+let result = sending.await;
+let response = match result {
+    Ok(response) => response,
+    Err(error) => return Err(error),
+};
+Ok(response.status())
+```
+
+这里的错误类型相同，所以等价写法直接返回 `Err(error)`。传播到别的错误类型时，`?` 还可以借助 `From` 做转换。`.await` 和 `?` 各管一步。如果 Future 的输出就是普通数字，`.await` 后直接得到数字，没有这一层 `Result` 可以用 `?` 解开。
+
+现在追踪两个请求。
+
+| 所在位置 | `busy` | `slow` |
+|---|---|---|
+| `send().await` | `Ok(response)`，响应已有 503 状态码 | `Err(error)`，`error.is_timeout()` 为真 |
+| `status(...).await` | `Ok(StatusCode::SERVICE_UNAVAILABLE)` | `Err(error)`，由 `?` 提前返回 |
+| `probe(...).await` | `Report`，里面是 `Outcome::Http(code)` | `Report`，里面是 `Outcome::Timeout` |
+| `report.healthy()` | `false` | `false` |
+
+收到响应头就可以读状态码。reqwest 另外提供 `error_for_status` 把 4xx 和 5xx 转成错误，这里保留状态码，方便区分 HTTP 响应和网络故障。`probe` 用 `Err(error) if error.is_timeout()` 先判断超时。守卫不成立时继续匹配后面的 `Err(error)`，把其余错误保留在 `Outcome::Network` 里。
+
+于是 `probe` 可以直接写 `async fn probe(...) -> Report`。一项失败已经是报告内容，下一项仍值得检查。`status` 中的 `?` 只结束了这一层调用。
+
+<a id="future"></a>
+
+## 2　调用了异步函数，为什么函数体还没开始？
+
+把网络暂时拿掉。这段代码只用标准库，拿一个计数器观察第一次轮询。`rustdoc` 测试会运行其中的断言。
+
+```rust
+use std::cell::Cell;
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
+async fn observe(count: &Cell<u32>) -> u32 {
+    count.set(count.get() + 1);
+    count.get()
+}
+
+let count = Cell::new(0);
+let future = observe(&count);
+assert_eq!(count.get(), 0);
+
+let mut future = pin!(future);
+let mut context = Context::from_waker(Waker::noop());
+assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(1));
+assert_eq!(count.get(), 1);
+```
+
+`Cell<u32>` 允许通过共享引用读写这个数字。构造 `future` 时，参数已经交给它，但计数仍为零。第一次 `poll` 才进入函数体。这里没有要等的 I/O，一次就返回了 `Poll::Ready(1)`。已经完成的 Future 不应再次轮询。
+
+[`Future::poll`](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll) 的接收者是 `Pin<&mut Self>`。异步计算暂停时，内部可能保存指向自身其他字段的借用。`pin!` 在局部固定这个值，`as_mut()` 从已有的固定引用取得一次较短的可变借用。普通应用写 `.await` 就能让编译器处理这些细节。
+
+真实请求可能走另一条路。
+
+1. 执行器轮询任务。执行到 `sending.await`，当前任务继续轮询内部的请求 Future。
+2. 如果响应头还没到，请求会安排好唤醒通知并给出 `Poll::Pending`。这个等待向外传递，执行器可以去驱动别的任务。
+3. 网络或计时器有进展时，相关的 `Waker` 通知执行器，这个任务值得再轮询。收到唤醒时仍可能没有完整结果。
+4. 当内部得到 `Poll::Ready(result)`，`.await` 表达式才产生 `result`，随后才执行 `?`。
+
+例子里的 `Waker::noop()` 忽略唤醒，只适用于这里已知能立即完成的演示。真实网络请求由 Tokio 提供执行器、网络事件和计时器。`.await` 是**可能**暂停的位置，操作已经就绪时会直接继续。把同步阻塞操作塞进 `async fn`，执行到那里依然会卡住当前线程。
+
+再看 `probe` 中的 `let start = Instant::now()`。调用 `status(client, service.url).await` 时，URL 已经移交给内部计算，恢复后还需要 `start` 计算耗时、`service.name` 组装报告。编译器要让这些仍有用途的状态跨过暂停点。把整个异步函数想成一个随轮询前进的状态机很有帮助，但它的具体内存布局由编译器决定。
+
+<a id="client"></a>
+
+## 3　每项都克隆 Client，怎样共享连接池？
+
+转到 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/src/lib.rs) 的 `run`。先建一个 `Client`，所有检查沿用同一套规则。这里有两条独立的边界。
+
+- [Config::parse](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/src/config.rs) 把 JSON 先解析成 `FileConfig`，再逐项转换成 `Service`。`NonZeroUsize` 拒绝零并发。`matches!(url.host_str(), Some("127.0.0.1" | "[::1]"))` 匹配 URL 解析器给出的主机字段，竖线连接两个可选模式。最后一项错误也会拒绝整批，前面的服务还没有收到请求。
+- `Client::builder()` 配置请求策略。`no_proxy()` 禁用代理，`redirect(Policy::none())` 让 302 留在原地，`retry(never())` 关闭自动重试。`timeout(config.timeout)` 给每次请求设置期限。reqwest 的请求超时可以覆盖正文读取，本例在响应头到达时就取状态码并释放响应。
+
+`drive` 的循环内有个同名绑定 `let client = client.clone();`。右边读取循环外的句柄，左边的名字只在本轮剩余部分可见。子任务把新句柄移走。进入下一轮，外层句柄仍可继续克隆。
+
+[reqwest 的 Client](https://docs.rs/reqwest/0.12/reqwest/struct.Client.html) 内部使用 `Arc` 共享状态，克隆句柄可以复用连接池，无须再给每个任务建一套客户端。共享连接池不保证复用某一条 TCP 连接。样例服务明确返回 `Connection: close`。即便对端支持长连接，丢弃尚未读完的 HTTP/1 响应正文也可能让这条连接无法复用。
+
+<a id="tasks"></a>
+
+## 4　`async move` 把什么交给了谁？
+
+`drive` 中的这段代码同时写了构造和提交两个动作。先读括号里面。
+
+```text
+jobs.spawn(async move {
+    let report = probe::probe(&client, service).await;
+    (index, report)
+});
+```
+
+`async move { ... }` 产生一个 Future。`move` 要求按值捕获用到的外部变量。`client` 是本轮克隆出的句柄，`service` 拥有名字和 URL，这两项会被移入。下标 `index` 是 `usize`，按值捕获会复制这个数字。异步块最后的元组没有分号，于是它的 `Output` 是 `(usize, Report)`。
+
+和第 06 篇的工作线程放在一起读，可以把三个决定分开。
+
+| 表达式 | 构造出什么 | 什么动作才会执行其中的代码 |
+|---|---|---|
+| `move \|\| query.len()` | 按值捕获的无参闭包 | 调用闭包，例如交给一个工作线程后由它调用 |
+| `async move { query.len() }` | 按值捕获的 Future | 执行器直接或间接轮询它 |
+| `jobs.spawn(future)` | 提交给 Tokio 的任务，调用返回 `AbortHandle` | 运行时自行调度这个任务，集合负责收取结果 |
+
+`move` 决定捕获方式。第一个闭包只读字符串，仍然可以多次调用。第二个 Future 产出最终值后就完成了。二者都不会仅仅因为写了 `move` 就获得一个线程。
+
+[`JoinSet::spawn`](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html#method.spawn) 对这个 Future 要求 `Future<Output = T> + Send + 'static`，对产出的 `T` 也要求 `Send + 'static`。`Send` 表示能安全地在线程之间转移所有权。即便本例选择单线程运行时，调用这个 API 仍要满足它的签名。`'static` 约束禁止任务依赖较短的外部借用，任务自己拥有的普通 `String` 可以在任务结束时释放。
+
+下面的反例隔离了 `'static` 这一项约束。`move` 移入的是指向局部字符串的切片，它仍依赖 `name`。
+
+```compile_fail,E0597
+fn require_static<T: 'static>(_: T) {}
+
+let name = String::from("busy");
+let borrowed = name.as_str();
+require_static(async move { borrowed.len() });
+```
+
+那为什么真正的代码可以写 `probe::probe(&client, service).await`？`client` 已经在外层异步块内。内层 `probe` 只在这个任务里借它，外层一直等到内层结束。可以把 `status` 的输入借用写全为 `status<'a>(client: &'a Client, url: Url)`。生成的 Future 可以持有这份借用，等待结束得到的 `StatusCode` 自身不含引用。
+
+如果习惯 Go，`go f()` 更接近这里的提交动作。Rust 可以先把未来的计算存进变量，再决定在哪里驱动。直接在循环里写 `probe(...).await` 会等上一项结束才进下一轮。`jobs.spawn(...)` 先提交多项，稍后的 `jobs.join_next().await` 才负责等待其中一项完成。
+
+<a id="limit"></a>
+
+## 5　上限为二，第三项什么时候开始？
+
+`drive` 同时持有三组数据。`pending` 从配置取出还没提交的服务，`jobs` 跟踪已提交且未取回的任务，`ready` 存放已经拿回的 `(usize, Report)`。`config.services.into_iter().enumerate()` 按值遍历向量并配上从零开始的下标。`pending.next()` 每次给出 `Option<(usize, Service)>`。
+
+假设 `busy` 比 `ready` 先结束。下面的第一列记录调度器采取的动作。表中 `ready` 是样例服务名。
+
+| 动作 | 未提交 | 集合中的服务 | 已取回的原始下标 |
+|---|---|---|---|
+| 首次填满两个位置 | slow | ready、busy | 空 |
+| 取回 busy 的 503 | slow | ready | 1 |
+| 补入 slow | 空 | ready、slow | 1 |
+| 取回 ready 的 200 | 空 | slow | 1、0 |
+| 取回 slow 的超时 | 空 | 空 | 1、0、2 |
+
+`while jobs.len() < config.concurrency` **在提交之前**检查容量。集合还包含执行完但尚未取走的任务，因此实际在执行的检查数不会超过这个上限。`join_next` 取回任意一项完成结果后，才会空出一个位置。即便第一个请求很慢，也无须按提交顺序排队等待它。
+
+`jobs.join_next().await` 的具体类型是 `Option<Result<(usize, Report), JoinError>>`。从外到内拆开可见三条控制流。
+
+- `None` 表示集合已空。由于并发上限必定大于零，刚才的填充循环也已经耗尽输入，此时可以退出。
+- `Some(Err(error))` 表示任务没有正常产出元组，例如子任务 panic。`result?` 从 `drive` 返回 `JoinError`。
+- `Some(Ok((index, report)))` 会把一条记录移进 `ready`，无论该服务是否健康。
+
+`sort_unstable_by_key(|(index, _)| *index)` 排序时借用每个元组，闭包中的 `index` 是 `&usize`，解引用后复制出排序键。每个下标唯一，不需要稳定排序。紧跟着的 `into_iter().map(|(_, report)| report).collect()` 按值消费元组，去掉下标，把记录移到最终向量。`map` 只描述变换，`collect` 才驱动它。
+
+这套方案用最多 `k` 个未回收的检查任务处理 `n` 项配置。配置与结果仍占用与 `n` 成正比的空间，最后还要排序。按完成顺序直接打印可以更早看到首行，但会失去固定顺序和取消时整批不输出的约定。
+
+<a id="cancel"></a>
+
+## 6　Ctrl+C 到来时，谁还有权取消任务？
+
+回到 `run` 的第二个参数 `stop: impl Future<Output = io::Result<()>>`。这是参数位置的 `impl Trait`，调用者可以传来不同类型的 Future，只要等待结果是 `Result<(), io::Error>`。命令行传 `tokio::signal::ctrl_c()`，测试可以传一个始终不就绪的 `std::future::pending()`，也可以等测试服务收到指定请求后产生 `Ok(())`。
+
+`tokio::select!` 在同一个任务里等待两个分支。`biased;` 让它在每次轮询时先检查 `stop`。若两者都已经就绪，程序优先处理停止信号。它不能抢占一段正在执行的同步代码。
+
+| 获胜的分支 | 成功时的变换 | 失败时的变换 |
+|---|---|---|
+| `signal = stop` | `map(\|()\| Batch::Cancelled)` 将空元组变为取消标记 | `map_err(Error::from)` 包装监听错误 |
+| `reports = drive(...)` | `map(Batch::Finished)` 把整份向量放进枚举变体 | 同样包装 `JoinError` |
+
+这里的 `map` 作用在 `Result` 上，已有 `Ok` 时马上执行转换。`Batch::Finished` 是可以直接传入的变体构造函数。两行都返回 `Result<Batch, Error>`。`Error` 是项目给 `Box<dyn std::error::Error + Send + Sync>` 起的别名，便于把不同来源的错误交给同一个入口。
+
+关键是 `jobs` 放在 `run` 里，`drive` 只拿到 `&mut jobs`。停止分支先结束时，`select!` 丢弃还没完成的 `drive`，未提交的服务与已收集的部分报告随之释放。借用结束，外层又能使用集合。**丢弃等候结果的 Future 不会自动撤销已提交的独立任务。** 所以程序保留分支结果，先执行 `jobs.shutdown().await`，最后才返回。
+
+[`shutdown`](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html#method.shutdown) 请求取消剩下的任务，持续收回它们直到集合清空。清理过程忽略任务结果和这时观察到的 panic。正常结束时集合本来就空。取消可以停止本地继续等待，却无法收回对端已经接收的 GET，服务端可能还在处理它。
+
+<a id="cli"></a>
+
+## 7　从第一行配置到最后一个退出码
+
+[main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/src/main.rs) 使用 `#[tokio::main(flavor = "current_thread")]`。属性宏生成普通入口，创建运行时并驱动异步入口。网络等待能相互交错，所以一个线程也足以演示这组并发检查。启动时同步读一份小配置，全部检查完成后同步写报告，运行中的网络任务没有夹在这两个阻塞步骤里。
+
+`run(config, tokio::signal::ctrl_c()).await?` 先等候整批结果。`?` 只传播批次级错误，最终映射到退出码 `2`。若得到了 `Batch::Cancelled`，程序把取消消息写到标准错误，返回 `130`。`Batch::Finished(reports)` 则逐条写出报告。任何一项不健康都会把退出码改为 `1`，后续成功项不会再把它改回 `0`。
+
+[网络测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/tests/checks.rs) 把这些约定变成可以观察的行为。测试服务先接住两条连接，暂缓答复，确认第三条没有到达。它先回复第二条，在第一条仍然等待时接收第三条。另一项测试让第一条完成、第二条等待，再交出停止信号，检查第二条连接关闭、第三条没有发出。另一条连接先交出状态码和响应头，承诺还有 10 个字节的正文，却迟迟不发送。客户端仍能及时返回健康，这就验证了检查的边界。整个过程只使用本机临时端口。
+
+### 核对接口
+
+- [Rust Reference 中的 await 表达式](https://doc.rust-lang.org/reference/expressions/await-expr.html) 解释从 `IntoFuture` 到轮询的步骤。[异步块](https://doc.rust-lang.org/reference/expressions/block-expr.html#async-blocks) 说明捕获方式与返回边界。
+- [RequestBuilder::send](https://docs.rs/reqwest/0.12/reqwest/struct.RequestBuilder.html#method.send) 和 [ClientBuilder::timeout](https://docs.rs/reqwest/0.12/reqwest/struct.ClientBuilder.html#method.timeout) 给出请求的返回类型与超时范围。
+- [Tokio 的 select!](https://docs.rs/tokio/latest/tokio/macro.select.html) 说明轮询顺序与取消。[JoinSet::join_next](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html#method.join_next) 给出嵌套结果与取消安全保证。

@@ -1,0 +1,9 @@
+{
+  "concurrency": 2,
+  "timeout_ms": 300,
+  "services": [
+    { "name": "ready", "url": "http://127.0.0.1:18087/ok" },
+    { "name": "busy",  "url": "http://127.0.0.1:18087/unavailable" },
+    { "name": "slow",  "url": "http://127.0.0.1:18087/slow" }
+  ]
+}

@@ -7,6 +7,7 @@ members = [
     "projects/04-tail",
     "projects/05-slowlog",
     "projects/06-pargrep",
+    "projects/07-httpcheck",
 ]
 resolver = "3"
 
