@@ -2,6 +2,8 @@
 
 如何窃取任务、防止重入、避免丢失唤醒并完成关闭？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/21-mini-runtime)
 
+{{#include links.md}}
+
 {{#include ../projects/21-mini-runtime/GUIDE.md}}
 
 ## 对照完整源码

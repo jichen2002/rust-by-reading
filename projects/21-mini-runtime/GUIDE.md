@@ -1,5 +1,7 @@
 ## 一个任务什么时候应该再跑一轮？
 
+**相关路线**　[线程与关闭][r-threads] · [任务与所有权][r-tasks] · [Future 与唤醒][r-poll] · [跨任务追踪][r-trace] · [符号与库速查][lookup]
+
 在仓库根目录运行 `cargo run -q -p mini-runtime < projects/21-mini-runtime/fixtures/batches.txt`。第一批数据是 `api 24 312 160`。两条线程可以轮流处理这个任务，主线程最终收到的和是 496。一个任务交给下一条线程之前，上一条线程保存的局部变量去了哪里？
 
 <a id="future"></a><a id="p21-future"></a>
@@ -14,7 +16,7 @@
 | `.collect::<Result<Vec<_>, _>>()` | `Result<Vec<u64>, std::num::ParseIntError>` | 全部成功得到 `Ok(vec![24, 312, 160])`，遇到第一个错误就停止 |
 | `.map_err(…)?` | `Vec<u64>` | 失败时忽略原解析错误，生成带行号的 `io::Error` 并从 `main` 返回 |
 
-对于单独一行 `api`，没有词可供解析，也没有解析错误。收集成功后，`values.is_empty()` 才把这一行判为无效。对照 [05 中保留错误与跳过错误的区别](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#map)，这里不能跳过坏数字，否则会把不完整的总和当成正常结果。
+对于单独一行 `api`，没有词可供解析，也没有解析错误。收集成功后，`values.is_empty()` 才把这一行判为无效。对照 [05 中保留错误与跳过错误的区别][p05-collect]，这里不能跳过坏数字，否则会把不完整的总和当成正常结果。
 
 看看 `main.rs` 中的 `async fn sum(values: Vec<u64>) -> u128`。调用 `sum(values)` 就把向量移进一个具体的、由编译器生成的 Future。函数体暂时还没开始累加。`-> u128` 描述的是异步计算完成时的结果，调用表达式本身产生的类型实现了 `Future<Output = u128>`。
 
@@ -32,7 +34,9 @@
 
 为什么多了一层 `Pin`？异步函数挂起时会保存下一轮还要使用的局部状态，其中可能包含指向自身其他字段的借用。普通指针允许调用者把目标换出移走。固定指针配合 `!Unpin` 类型的规则，约束安全接口不能随意挪走目标。在这里跨线程移动的是 `Pin<Box<…>>` 句柄。是否允许跨线程由 `Send` 决定，与是否固定是两条不同的约束。
 
-对照 [06 中的线程池任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/GUIDE.md#job)。那里工作线程取出的 `FnOnce` 闭包只调用一次。这里同一次计算可能多次返回 `Pending`，执行器需要把还没完成的 Future 保存好，等下一次通知。
+对照 [06 中的线程池任务][p06-job]。那里工作线程取出的 `FnOnce` 闭包只调用一次。这里同一次计算可能多次返回 `Pending`，执行器需要把还没完成的 Future 保存好，等下一次通知。
+
+**对照阅读**　[19 · 单线程执行器能借哪些局部数据][p19-local] · [23 · 下一轮换线程，怎样检查上下文][p23-migration]
 
 <a id="poll"></a>
 
@@ -62,6 +66,8 @@ let mut cx = Context::from_waker(Waker::noop());
 assert_eq!(job.as_mut().poll(&mut cx), Poll::Ready(496));
 ```
 
+**回看**　[20 · 用完预算时怎样安排下一轮][p20-budget]
+
 <a id="wake"></a><a id="p21-wake"></a>
 
 ### 3. 唤醒来早了怎么办？
@@ -70,7 +76,9 @@ assert_eq!(job.as_mut().poll(&mut cx), Poll::Ready(496));
 
 先看 [`worker` 构造通知句柄的两步](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/src/lib.rs)。`Arc::new(Ticket { … })` 的返回值已经是 `Arc<Ticket>`。下一行 `Waker::from(ticket)` 直接取走这份句柄，因为 `Ticket` 实现了标准库的 `Wake`。再由 `Context::from_waker(&waker)` 把它借给本轮轮询。
 
-[19 的执行器](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/GUIDE.md#wake) 还要在槽位里保留句柄，所以传给 `Waker::from` 的是 `Arc::clone(ticket)`。克隆后得到另一个指向同一对象的 `Arc<Ticket>`，类型没有多一层。
+[19 的执行器][p19-wake] 还要在槽位里保留句柄，所以传给 `Waker::from` 的是 `Arc::clone(ticket)`。克隆后得到另一个指向同一对象的 `Arc<Ticket>`，类型没有多一层。
+
+**回看**　[20 · 从就绪事件找到要唤醒的任务][p20-waker]
 
 <a id="ticket"></a>
 
@@ -116,6 +124,8 @@ waker.wake();
 assert_eq!(rx.recv(), Ok(7));
 ```
 
+**回看**　[19 · 唤醒句柄如何让任务重新入队][p19-wake]
+
 <a id="states"></a>
 
 #### 唤醒时任务在哪个状态？
@@ -136,6 +146,8 @@ assert_eq!(rx.recv(), Ok(7));
 
 [`src/tests.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/src/tests.rs) 用 [`poll_fn`](https://doc.rust-lang.org/std/future/fn.poll_fn.html) 把一个闭包包装成 Future。第一轮轮询发送 `(ThreadId, Waker)` 给测试线程，随后通过另一条通道等待放行。测试在这里故意阻塞工作线程，便于观测 `Running` 状态。测试线程连续唤醒同一任务 32 次，在放行前还验证了另一条线程能完成独立任务。放行后这个 Future 总共只被轮询两次。另一项测试用单线程先执行一个后续任务，证明第一次 `Pending` 已经写回，才从外部唤醒原任务。这两个测试分别覆盖提前和延后到达的通知。
 
+**回看**　[17 · 统计等待次数为什么可以用 `Relaxed`][p17-ordering] · [20 · 从就绪事件找到要唤醒的任务][p20-waker]
+
 <a id="steal"></a>
 
 ### 4. 谁来执行这次机会？
@@ -144,9 +156,11 @@ assert_eq!(rx.recv(), Ok(7));
 
 领取时 `home` 更新为当前线程编号。若任务再次就绪，会回到刚才执行它的线程对应的队列。这里的“本地”指优先服务和回放的位置，队列本身仍可从其他线程访问。窃取改变了任务归属，无法保证它每次都由同一条线程处理。
 
-所有队列和任务表都在同一把 `Mutex` 下，因此领取、改变任务状态和入队操作互斥。检查所有队列都为空时，`Condvar::wait` 释放这把锁并进入等待，返回后重新检查。可回看 [17 的条件变量等待循环](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#wait)，这里唤醒并不保证刚入队的任务还没被其他线程取走。最坏情况下要检查一圈队列。这样的锁便于说明正确性，线程数增加后也会带来争用。
+所有队列和任务表都在同一把 `Mutex` 下，因此领取、改变任务状态和入队操作互斥。检查所有队列都为空时，`Condvar::wait` 释放这把锁并进入等待，返回后重新检查。可回看 [17 的条件变量等待循环][p17-wait]，这里唤醒并不保证刚入队的任务还没被其他线程取走。最坏情况下要检查一圈队列。这样的锁便于说明正确性，线程数增加后也会带来争用。
 
 真正的 `poll` 发生在锁外。若持有调度锁调用 `poll`，`YieldOnce` 同步唤醒自己时会再次请求同一把锁，执行就无法正常向前推进。锁外调用也使不同任务可以并行计算。当前任务只有在 `poll` 主动返回后才能交出线程，工作窃取拿不到别的线程正在执行的那一次 `poll`。
+
+**接着读**　[23 · 每次轮询结束时恢复原有上下文][p23-instrument] · [23 · 下一轮换线程，怎样检查上下文][p23-migration]
 
 <a id="shutdown"></a><a id="p21-shutdown"></a>
 
@@ -160,10 +174,32 @@ assert_eq!(rx.recv(), Ok(7));
 
 如果一个 Future 保存了自己的 `Waker`，调度器拥有 Future，Future 又通过唤醒句柄指回调度器。`Ticket` 只持有弱引用，避免形成强引用环。关闭过程中若调度器还在，任务表已经清空，遗留通知找不到对应任务。最后一个强引用释放后，`upgrade` 直接返回 `None`。
 
+**回看**　[08 · 停止接收请求后怎样排空队列][p08-shutdown]
+
 <a id="owner"></a>
 
 `Runtime` 上的 `PhantomData<Rc<()>>` 让所有者类型不能跨线程移动或共享，避免将执行器本身移到它创建的任务中，再尝试等待当前线程退出。真正供各工作线程共享的是 `Arc<Shared>`。这样的 API 只允许所有者提交任务，任务内部不能随意再创建同一执行器的子任务。
 
+**回看**　[15 · `PhantomData<T>` 传达什么所有权信息][p15-marker]
+
 ### 核对依据
 
 [Future::poll](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll) · [Pin](https://doc.rust-lang.org/std/pin/struct.Pin.html) · [Wake](https://doc.rust-lang.org/std/task/trait.Wake.html) · [Waker 的合并语义](https://doc.rust-lang.org/std/task/struct.Waker.html#method.wake) · [Weak](https://doc.rust-lang.org/std/sync/struct.Weak.html) · [catch_unwind](https://doc.rust-lang.org/std/panic/fn.catch_unwind.html)
+
+[lookup]: ../../READING.md#lookup
+[p05-collect]: ../05-slowlog/GUIDE.md#collect
+[p06-job]: ../06-pargrep/GUIDE.md#job
+[p08-shutdown]: ../08-kvserve/GUIDE.md#shutdown
+[p15-marker]: ../15-mini-vec/GUIDE.md#marker
+[p17-ordering]: ../17-bounded-queue/GUIDE.md#ordering
+[p17-wait]: ../17-bounded-queue/GUIDE.md#wait
+[p19-local]: ../19-mini-executor/GUIDE.md#local
+[p19-wake]: ../19-mini-executor/GUIDE.md#wake
+[p20-budget]: ../20-mini-reactor/GUIDE.md#budget
+[p20-waker]: ../20-mini-reactor/GUIDE.md#waker
+[p23-instrument]: ../23-mini-tracing/GUIDE.md#instrument
+[p23-migration]: ../23-mini-tracing/GUIDE.md#migration
+[r-poll]: ../../READING.md#r-poll
+[r-tasks]: ../../READING.md#r-tasks
+[r-threads]: ../../READING.md#r-threads
+[r-trace]: ../../READING.md#r-trace

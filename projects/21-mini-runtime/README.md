@@ -4,6 +4,8 @@
 
 [执行器与让出操作](src/lib.rs) · [批次求和](src/main.rs) · [调度测试](src/tests.rs) · [命令行测试](tests/cli.rs) · [导读](GUIDE.md)
 
+**跨篇阅读**　[线程与关闭](../../READING.md#r-threads) · [任务与所有权](../../READING.md#r-tasks) · [Future 与唤醒](../../READING.md#r-poll) · [跨任务追踪](../../READING.md#r-trace) · [知识速查](../../READING.md#lookup)
+
 ## 三批任务，两条线程
 
 从仓库根目录运行。
@@ -47,7 +49,7 @@ cargo run -q -p mini-runtime < projects/21-mini-runtime/fixtures/invalid.txt
 
 1. [从 async fn 到 Pin](GUIDE.md#future)　怎样把不同任务统一放进任务表？
 2. [跟着 496 追四轮 poll](GUIDE.md#poll)　为什么会先唤醒自己再返回 `Pending`？
-3. [四种任务状态](GUIDE.md#wake)　如何合并重复提醒，避免同一个 Future 被并发轮询？
+3. [四种任务状态](GUIDE.md#states)　如何合并重复提醒，避免同一个 Future 被并发轮询？
 4. [本地队列和工作窃取](GUIDE.md#steal)　哪些步骤持锁，哪些可以并行？
 5. [退出与异常](GUIDE.md#shutdown)　完成、取消和轮询 panic 后，各自还剩下哪些对象？
 
