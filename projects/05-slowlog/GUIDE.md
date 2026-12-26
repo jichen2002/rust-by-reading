@@ -19,6 +19,14 @@ cargo run -q -p slowlog -- query projects/05-slowlog/fixtures/access.ndjson --ro
 | `query::slowest(&rows, &route)` | `Option<&Record>` | `query.rs` 的查询签名 |
 | `serde_json::to_writer(&mut out, &hit)?` | `()` | 编码成功时，输出已经交给写入器 |
 
+<a id="modules"></a>
+
+### 先顺着路径找到代码
+
+这个包以 `src/main.rs` 为二进制 crate 的根。`mod input;` 和 `mod query;` 分别把两个文件里的定义放进同一个 crate 的两个子模块。`use` 改变当前作用域里可以直接写哪些名字。例如 `input.rs` 的 `use crate::query::Record;` 从根找到相邻模块的类型，后面就能简写成 `Record`。
+
+`pub(super)` 把访问范围放宽到父模块及其后代。`query::Record` 对 `input` 可见，但它的私有字段仍归 `query` 管理。`input` 可以调用反序列化接口拿到完整记录，`query` 内的测试则可以按字段直接构造它。和 [02 同包的库与命令](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#cli) 对照，这里的 `input` 与 `query` 无须各自编译成单独的库。
+
 <a id="derive"></a>
 
 ### 1. 编译时谁生成代码，运行时谁读数据？
@@ -230,6 +238,28 @@ let rows = match input::load(&path) {
 成功分支给出 `Vec<Record>`。失败分支通过 `From` 把 `LoadError` 转成调用者需要的 `Box<dyn Error>`，然后离开 `run`。通用转换只看得到错误值，无法凭空补出日志路径和行号。这就是为什么要在知道现场信息的地方先用 `map_err`。
 
 最后回到 `main`。`eprintln!("slowlog: {error}")` 使用 `Display` 的可读描述。`LoadError::source` 还允许程序取回底层错误。它的 `Option<&(dyn Error + 'static)>` 中，外层引用的有效期由 `&self` 推断，里面的 `'static` 约束具体错误类型。它没有承诺调用者可以在 `LoadError` 销毁后继续使用这份借用。
+
+<a id="testing"></a>
+
+### 测试为什么有的写在源文件里，有的放在 tests 目录？
+
+| 入口 | 能直接访问什么 | 本例检查什么 |
+|---|---|---|
+| `src/input.rs` 的 `#[cfg(test)] mod tests` | `super` 指父模块 `input`，`use super::*` 引入其中可见的名字，包括私有函数 | 给 `read_rows` 传字节切片，区分读行时的编码错误和随后解析 JSON 的错误 |
+| `src/main.rs` 的同名子模块 | 这里 `super` 指根模块，可直接调用私有的 `run` | 传入长度为零的可写字节切片，迫使 JSON 写入失败，再核对错误类型 |
+| [`tests/cli.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/tests/cli.rs) | 由 Cargo 单独编译，无法用 `super` 进入被测程序。沿用 [01 的进程测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#process-test) | 参数不全时由 clap 退出，状态码为 2。参数齐全但文件打不开时进入 `run`，状态码为 1 |
+
+`#[cfg(test)]` 在编译时决定是否包含这个模块，`#[test]` 则标记测试框架要运行的函数。两者分工不同。再看 `input.rs` 中的原始字符串。普通字符串里的双引号要转义，原始字符串用带 `#` 的分隔符把 JSON 的引号留在文本里。反斜杠也会原样保留。
+
+```rust
+let escaped = "{\"id\":\"a\"}";
+let raw = r#"{"id":"a"}"#;
+assert_eq!(escaped, raw);
+assert_eq!(r"\n".len(), 2);
+assert_eq!("\n".len(), 1);
+```
+
+字面量的写法只影响 Rust 如何构造字符串。传入 `parse_line` 时，两种写法交出的字节相同，示例里的 JSON 都缺少 `route` 和 `elapsed_ms`，仍会被拒绝。
 
 ### 核对依据
 

@@ -2,6 +2,8 @@
 //!
 //! 从 main 的 Cli::parse 进入 run，再到 input.rs 看错误处理，最后读 query.rs 的筛选。
 
+// mod 在这个二进制 crate 下声明子模块，编译器到 input.rs、query.rs 读取定义。
+// 下方的 use 只是把已有名字引到当前作用域。这里也可以直接用 input::load 这条路径。
 mod input;
 mod query;
 
@@ -28,12 +30,14 @@ enum Command {
         /// NDJSON 日志文件
         path: PathBuf,
         /// 要精确匹配的路由
+        // clap 根据字段名生成 --route，String 字段没有默认值，漏传会在解析时退出。
         #[arg(long)]
         route: String,
     },
 }
 
 /// 加载成功后才输出一行 JSON。统一传播加载、编码和写入错误。
+// Box 拥有一个错误值，dyn Error 隐藏它的具体类型。下游可用同一接口显示不同来源的错误。
 fn run(command: Command, mut out: impl Write) -> Result<(), Box<dyn Error>> {
     // Query 是唯一的变体，let 就能完整拆出两个字段。日后增加变体时需要覆盖新情况。
     let Command::Query { path, route } = command;
@@ -51,6 +55,7 @@ fn run(command: Command, mut out: impl Write) -> Result<(), Box<dyn Error>> {
 
 /// clap 自行处理帮助和参数错误。运行阶段的错误写到标准错误流，以失败状态退出。
 fn main() -> ExitCode {
+    // clap 的 Parser::parse 读取进程参数。请求帮助或参数错误时，clap 会打印消息并退出。
     let cli = Cli::parse();
     match run(cli.command, io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -61,8 +66,10 @@ fn main() -> ExitCode {
     }
 }
 
+// cfg(test) 让本模块只在为这个 crate 构建测试时参与编译，普通命令不会带上这些测试。
 #[cfg(test)]
 mod tests {
+    // super 是父模块，* 引入它这里可见的名字。子模块可以直接测试父模块的私有 run。
     use super::*;
 
     #[test]
@@ -73,6 +80,8 @@ mod tests {
         };
         // &mut [u8] 实现了 Write。容量为零的固定切片无法容纳第一条输出。
         let mut buffer = [];
+        // [..] 取整个缓冲区。unwrap_err 要求 run 确实失败，is::<T>() 再检查具体错误类型。
+        // 第一次写入发生在 to_writer 内，所以最外层装的是 serde_json::Error。
         let error = run(command, &mut buffer[..]).unwrap_err();
         assert!(error.is::<serde_json::Error>());
     }

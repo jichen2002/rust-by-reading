@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 /// 一条记录拥有两个字符串。即使读取下一行时释放了原始文本，它仍独立有效。
 /// serde 的两个派生宏分别生成反序列化和序列化实现。Debug 方便测试显示失败值。
 #[derive(Debug, Deserialize, Serialize)]
+// 父模块和兄弟模块可以使用 Record 这个类型。字段仍只对 query 和它的子模块可见。
 pub(super) struct Record {
     id: String,
     route: String,
@@ -28,6 +29,7 @@ mod tests {
 
     #[test]
     fn route_can_expire_before_the_borrowed_record() {
+        // 结构体的字段类型决定 .into() 的目标是 String。这里能构造私有字段，因为测试在子模块中。
         let rows = [Record {
             id: "first".into(),
             route: "/login".into(),
