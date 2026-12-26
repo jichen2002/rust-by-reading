@@ -4,6 +4,8 @@
 
 [中文导读](GUIDE.md) · [一次请求](src/probe.rs) · [并发与取消](src/lib.rs) · [配置解析](src/config.rs) · [命令行入口](src/main.rs) · [本机样例服务](examples/local_service.rs)
 
+**跨篇阅读**　[任务与所有权](../../READING.md#r-tasks) · [Future 与唤醒](../../READING.md#r-poll) · [同步与异步 IO](../../READING.md#r-network) · [并发限制](../../READING.md#r-limits) · [取消与回执](../../READING.md#r-cancel) · [知识速查](../../READING.md#lookup)
+
 ## 用两个终端读一次运行
 
 两个终端都从仓库根目录运行。先在第一个启动样例服务，看到 `样例服务已启动 http://127.0.0.1:18087` 后保持进程运行。端口已被占用时会启动失败，应先确认自己的服务未占用这个端口。

@@ -2,6 +2,8 @@
 
 同一批检查中，有请求成功、有服务返回 503，还有请求等到超时。沿着一个 Future 看任务何时让出执行权。 [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/07-httpcheck)
 
+{{#include links.md}}
+
 {{#include ../projects/07-httpcheck/GUIDE.md}}
 
 ## 对照完整源码
