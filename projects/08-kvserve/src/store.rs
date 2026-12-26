@@ -51,7 +51,7 @@ impl Change {
     }
 }
 
-/// 每条消息携带自己的回信地址。取消 HTTP 请求只会丢弃它对应的 Receiver。
+/// 消息入队后，取消等待会丢弃回信接收端，不会从队列中撤回命令。
 pub(crate) struct Message {
     pub command: Command,
     pub reply: oneshot::Sender<Reply>,
@@ -120,7 +120,7 @@ impl<L: CommitLog> Store<L> {
 mod tests {
     use super::*;
 
-    /// 真正的磁盘故障难以稳定复现。用两个小实现控制提交结果，复用整个执行循环。
+    /// 真正的磁盘故障难以稳定复现。用模拟日志控制提交结果，复用整个执行循环。
     struct Broken;
     impl CommitLog for Broken {
         fn commit(&mut self, _: &Change) -> io::Result<()> {
@@ -172,6 +172,60 @@ mod tests {
         // 没有回执的写入只能按“未知”处理，也不能再对外提供可能过期的读取。
         assert!(first.blocking_recv().is_err());
         assert!(second.blocking_recv().is_err());
+    }
+
+    #[test]
+    fn queued_write_depends_on_previous_commit() {
+        // 日志借用测试的向量。run 会消耗 Store，循环结束后仍能检查尝试过哪些键。
+        struct Log<'a> {
+            attempts: &'a mut Vec<String>,
+            fail_a: bool,
+        }
+
+        impl CommitLog for Log<'_> {
+            fn commit(&mut self, change: &Change) -> io::Result<()> {
+                let Change::Put { key, .. } = change else {
+                    panic!("测试只提交 PUT");
+                };
+                self.attempts.push(key.clone());
+                if self.fail_a && key == "A" {
+                    return Err(io::Error::other("模拟 A 同步失败"));
+                }
+                Ok(())
+            }
+        }
+
+        for fail_a in [false, true] {
+            let mut attempts = Vec::new();
+            let store = Store {
+                entries: Entries::new(),
+                journal: Log {
+                    attempts: &mut attempts,
+                    fail_a,
+                },
+            };
+            let (tx, rx) = mpsc::channel(2);
+            let put = |key: &str| {
+                Command::Write(Change::Put {
+                    key: key.to_owned(),
+                    value: "new".into(),
+                })
+            };
+            let first = enqueue(&tx, put("A"));
+            // 先把 B 放进队列，再放弃接收它的结果。两次实验只改变 A 能否提交。
+            drop(enqueue(&tx, put("B")));
+            drop(tx);
+            let result = store.run(rx);
+            if fail_a {
+                assert!(result.is_err());
+                assert!(first.blocking_recv().is_err());
+                assert_eq!(attempts, ["A"]);
+            } else {
+                result.unwrap();
+                assert_eq!(first.blocking_recv().unwrap(), Reply::Done);
+                assert_eq!(attempts, ["A", "B"]);
+            }
+        }
     }
 
     #[test]

@@ -62,7 +62,7 @@ impl Server {
             };
             let _ = notify.send(result);
         };
-        // tx 移入路由。服务结束时路由与处理函数释放全部发送端，存储线程才能退出。
+        // tx 移入路由。正常关闭时，所有发送端释放且队列排空，存储循环结束。存储错误会让它提前退出。
         let served = axum::serve(listener, web::router(tx))
             .with_graceful_shutdown(shutdown)
             .await;

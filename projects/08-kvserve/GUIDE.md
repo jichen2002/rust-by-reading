@@ -142,7 +142,20 @@ assert_eq!(reader, b"def\n");
 
 `put` 的 `-> impl IntoResponse` 隐藏一个具体返回类型。每个处理函数自己的具体类型要统一，和返回 `impl Iterator` 的函数一样。`dispatch` 让 `String`、`StatusCode`、`(StatusCode, &str)` 分别调用 Axum 的 `IntoResponse::into_response`，统一成 `Response`。这也解释了文件顶部为什么要把这个 trait 引入作用域。
 
-`Reply::Value(String::new())` 对应 200 和空响应体，`Reply::Missing` 对应 404。仅比较正文无法区分“空字符串”和“不存在”。如果 HTTP 任务因断连而被取消，回信接收端可能消失。`let _ = reply.send(result);` 明确忽略无人接收的回复。已经入队的写入依然执行，绝不能据此撤销已经同步的记录。
+`Reply::Value(String::new())` 对应 200 和空响应体，`Reply::Missing` 对应 404。仅比较正文无法区分“空字符串”和“不存在”。
+
+<a id="cancel"></a>
+
+#### 已经入队，放弃等待后会怎样？
+
+假设 PUT A 和 PUT B 已经依次入队，B 对应的 HTTP 任务在等待回信时被取消。丢弃的是 B 的 `oneshot::Receiver`。队列已经拥有命令，取消等待本身不会把它取回来。对照 [07 取消等待与取消任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#cancel)，这里还要看存储线程能否继续取消息。
+
+| 只改变 A 的提交结果 | 存储线程接下来做什么 | B 的等待方知道什么 |
+|---|---|---|
+| A 提交成功 | 继续取 B。若 B 也提交成功，先更新内存，再尝试回信。无人接收时 `let _ = reply.send(result);` 忽略发送失败，不回滚写入 | 没收到回执 |
+| A 提交失败 | `self.execute(command)?` 让 `run` 提前返回，接收端随之销毁。仍在队列中的 B 没有执行 | 同样没收到回执 |
+
+[存储单测](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/src/store.rs) 中的 `queued_write_depends_on_previous_commit` 在两种情况下都先丢弃 B 的回信接收端，再运行存储循环。模拟日志记录每次提交尝试的键，分别得到 `["A", "B"]` 和 `["A"]`。测试能看到这份内部记录，客户端仅凭没有回执无法区分两种情况。
 
 <a id="shutdown"></a>
 
@@ -180,7 +193,7 @@ Axum 要求关闭 Future 最终交出 `()`。`notify.send(result)` 在这个 Fut
 | 故障或观察点 | 能否确认写入 | 重启后可能看到什么 |
 |---|---|---|
 | 请求提取失败或队列已关闭 | 没有把这条写命令交给存储 | 此请求没有改变表 |
-| 已入队，客户端取消等待 | 客户端没拿到结果，存储仍会处理命令 | 如果成功提交，仍有该值 |
+| 已入队，客户端取消等待 | 未收到回执，无法确认是否执行 | 若前序故障使存储退出，本条没有写入。若已提交且日志完整，重放能恢复这次修改 |
 | `write_all` 或 `sync_all` 失败 | 不更新内存，不返回 204，存储停止 | 可能没有新记录、留下半条坏记录，或已经存在完整记录 |
 | 同步成功，回复到达前进程中止 | 客户端仍无法确定结果 | 完整日志会被重放 |
 | 收到 204 | 已同步文件并更新内存 | 在没有后续修改且日志完好的条件下读回原值 |
