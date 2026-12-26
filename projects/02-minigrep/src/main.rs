@@ -1,7 +1,8 @@
 //! 命令行入口。先核对参数，读完整份文件，再把同一对借用交给选定的搜索函数。
 //! 三种实现都经由 write_lines 输出，方便只比较查找过程。
 
-// 从同一 package 的库中导入三个公开函数，定义见 src/lib.rs。
+// 同一个 Cargo 包里有两个编译单元。这里通过库名 minigrep 引用 src/lib.rs 的 pub 函数。
+// use 只把路径引入当前作用域，后面可以直接写 find_loop。
 use minigrep::{find_iter, find_lazy, find_loop};
 use std::io::{self, Write};
 use std::{env, fs};
@@ -13,6 +14,7 @@ enum Mode {
     Lazy,
 }
 
+// 把错误类别 InvalidInput 和说明装成 io::Error。由调用方决定何时返回 Err。
 fn usage() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
@@ -24,6 +26,8 @@ fn main() -> io::Result<()> {
     // 第一个参数通常是程序名。args_os 保留系统路径的原始表示。
     // next 会推进迭代器，因此 args 必须可变。参数用尽时 next 返回 None。
     let mut args = env::args_os().skip(1);
+    // args.next() 各自返回 Option<OsString>。元组模式同时取出两个拥有数据的值，
+    // 只要有一个是 None，let ... else 就进入必须离开当前控制流的分支。
     let (Some(query), Some(path)) = (args.next(), args.next()) else {
         return Err(usage());
     };
@@ -42,6 +46,7 @@ fn main() -> io::Result<()> {
         None => Mode::Lazy,
         _ => return Err(usage()),
     };
+    // is_some 只问是否有值。多取一次就能发现多余参数，无需先把全部参数放进向量。
     if args.next().is_some() {
         return Err(usage());
     }
@@ -55,7 +60,8 @@ fn main() -> io::Result<()> {
     }
 }
 
-/// 接受所有能通过 for 逐个给出 &str 的值，既可以是向量，也可以是迭代器。
+/// 按值接收一个可以交给 for 的值。impl 允许调用者选具体类型，IntoIterator
+/// 提供转换方法，Item = &'a str 限定每项都是借来的行。详见导读第 5 节。
 fn write_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
     let mut out = io::stdout().lock();
     for line in lines {

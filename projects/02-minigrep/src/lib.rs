@@ -33,6 +33,7 @@
 /// assert_eq!(hits.len(), 1); // text 已离开作用域，hits 里的引用不能再使用。
 /// ```
 pub fn find_loop<'text>(text: &'text str, query: &str) -> Vec<&'text str> {
+    // 'text 给原文的借用起名。返回的 Vec 拥有存放引用的空间，每个 &str 仍借用原文。
     // mut 允许 push 改变向量。元素类型由 push 的参数和函数返回类型共同确定。
     let mut hits = Vec::new();
     for line in text.lines() {

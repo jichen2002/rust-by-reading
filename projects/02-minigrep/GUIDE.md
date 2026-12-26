@@ -147,4 +147,13 @@ assert_eq!(first, Some("ERROR 登录超时"));
 
 最后，每个分支都**先调用** `write_lines`，令整个 `match` 的结果统一为 `io::Result<()>`。如果先用 `match` 选出待写的对象，向量与筛选迭代器会是不同类型。`impl IntoIterator<Item = &'a str>` 在参数位置允许每次调用传入不同的具体类型。`for` 按值接收向量时逐个取走其中的引用，接收惰性迭代器时继续向前筛选。`writeln!` 失败时 `?` 退出写出函数，惰性版剩下的行也就不再检查。
 
+读 `write_lines` 时，把 `IntoIterator` 和 `Iterator` 分开。前者负责用 `into_iter(self)` 交出一个迭代器，后者提供 `next(&mut self)`。`Vec<&str>` 可以交出按值遍历的迭代器。惰性版已经是迭代器，标准库允许它直接交出自己。两条路都满足 `Item = &'a str`。若传 `&hits`，每项就成了 `&&str`，不再符合这个约束。可对照 [04 的三种遍历](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#iter)。
+
+<a id="tests"></a>
+
+### 两个测试文件分别能看出什么？
+
+- [cli.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/tests/cli.rs) 延续 [01 的进程测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#process-test)。这次程序需要文件路径，所以用 `Sample(PathBuf)` 持有新建文件的路径。`File::create_new` 遇到已有文件会失败。构造成功后，由 `Drop` 在样本销毁时尝试删除文件，`file` 这个局部文件句柄则在 `new` 返回时已经关闭。
+- [borrows.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/tests/borrows.rs) 直接调用库。对 `"命中\n跳过\n命中"`，两条结果即使都取自第一行，进程输出也一模一样。`assert_eq!` 检查文本，`std::ptr::eq` 再核对地址和切片长度，才能确认第二条确实来自末行。这里原文与切片仍同时有效，无须对裸指针做解引用。
+
 核对 [借用的最后使用点](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html)、[生命周期省略](https://doc.rust-lang.org/reference/lifetime-elision.html)、[闭包捕获与调用能力](https://doc.rust-lang.org/reference/types/closure.html)、[Iterator::filter](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.filter)、[精确捕获](https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing) 和 [Rust 2024 的默认规则](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html)。

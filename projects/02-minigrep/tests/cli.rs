@@ -6,8 +6,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// const 给编译期的常量起名。Cargo 运行本包测试时以包目录为工作目录。
 const LOG: &str = "fixtures/requests.txt";
 
+// 每次返回一份新的命令配置，防止上次添加的参数留到下一次调用。
 fn minigrep() -> Command {
     Command::new(env!("CARGO_BIN_EXE_minigrep"))
 }
@@ -16,10 +18,13 @@ fn check(query: &str, path: &Path, expected: &str) {
     // None 表示不传第三个参数，单独检查默认入口。
     for mode in [None, Some("loop"), Some("iter"), Some("lazy")] {
         let mut cmd = minigrep();
+        // arg 每次追加一个参数，返回 &mut Command，因而可以连写。
         cmd.arg(query).arg(path);
+        // if let 只处理 Some 分支。None 时不追加参数，实际测试默认行为。
         if let Some(name) = mode {
             cmd.arg(name);
         }
+        // output 一次完成启动、等待和收集输出。expect 检查调用本身，下一行再查退出状态。
         let output = cmd.output().expect("无法启动 minigrep");
         assert!(output.status.success(), "{cmd:?} {output:?}");
         assert!(output.stderr.is_empty(), "{cmd:?} {output:?}");
@@ -86,10 +91,14 @@ fn reports_file_errors_without_partial_matches() {
 }
 
 /// 磁盘样本精确保留 CRLF、末尾缺失的换行和非法字节。
+// PathBuf 拥有路径。Sample 是只有一个字段的元组结构体，.0 取这个字段。
+// check 要求 &Path，传入 &sample.0 时会借用 PathBuf 表示的路径。
 struct Sample(PathBuf);
 
+// impl 把构造函数放在 Sample 名下。没有 self 参数，因此通过 Sample::new 调用。
 impl Sample {
     fn new(name: &str, bytes: &[u8]) -> Self {
+        // Self 是当前类型。join 在临时目录路径后接文件名，format! 先生成拥有内容的 String。
         let path = std::env::temp_dir().join(format!("minigrep-{}-{name}.txt", std::process::id()));
         // 独占创建成功后才构造 Sample，避免覆盖或清理已有文件。
         let mut file = File::create_new(&path).expect("无法创建临时样本");
@@ -99,9 +108,10 @@ impl Sample {
     }
 }
 
+// Drop 是标准库的析构接口。Sample 离开作用域被销毁时，drop 能独占借用即将销毁的值。
 impl Drop for Sample {
     fn drop(&mut self) {
-        // 测试断言失败时也会离开作用域，只清理本用例创建的文件。
+        // 断言失败并展开栈时也会走到这里。let _ = 显式忽略清理结果，删除仍可能失败。
         let _ = fs::remove_file(&self.0);
     }
 }

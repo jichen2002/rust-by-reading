@@ -5,12 +5,16 @@ use minigrep::{find_iter, find_lazy, find_loop};
 #[test]
 fn equal_lines_still_point_to_their_own_positions_in_the_file() {
     let text = String::from("命中\n跳过\n命中");
+    // 两次 lines() 各建一个迭代器。next 从前取，DoubleEndedIterator 的 next_back 从后取。
+    // 测试样本已知非空，unwrap 取出 Some 里的 &str，遇到 None 就让测试失败。
     let first = text.lines().next().unwrap();
     let last = text.lines().next_back().unwrap();
 
     // 这两行内容相同，字节地址却不同。只比较字符串内容发现不了取错位置的错误。
     assert_eq!(first, last);
+    // ptr::eq 比较切片指针的地址和长度。这里长度相等，指向的起点不同。
     assert!(!std::ptr::eq(first, last));
+    // 方括号创建定长数组，三项必须同类型。前两项让 collect 推断出 Vec<&str>。
     for hits in [
         find_loop(&text, "命中"),
         find_iter(&text, "命中"),
