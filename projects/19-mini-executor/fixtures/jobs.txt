@@ -1,0 +1,3 @@
+draft 3
+memo 2
+bill 1

@@ -20,6 +20,7 @@ members = [
     "projects/16-object-pool",
     "projects/17-bounded-queue",
     "projects/18-rust-ffi",
+    "projects/19-mini-executor",
 ]
 resolver = "3"
 

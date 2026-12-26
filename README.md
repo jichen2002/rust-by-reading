@@ -32,6 +32,12 @@
 | [17 · bounded-queue](projects/17-bounded-queue/) | 并发有界队列 | [导读](projects/17-bounded-queue/GUIDE.md) · [源码](projects/17-bounded-queue/src/) | [条件变量](projects/17-bounded-queue/GUIDE.md#wait) · [排空与关闭](projects/17-bounded-queue/GUIDE.md#close) · [Send 与 Sync](projects/17-bounded-queue/GUIDE.md#send) · [内存序](projects/17-bounded-queue/GUIDE.md#ordering) |
 | [18 · rust-ffi](projects/18-rust-ffi/) | 双向 FFI 文本统计 | [导读](projects/18-rust-ffi/GUIDE.md) · [源码](projects/18-rust-ffi/src/) | [ABI 与布局](projects/18-rust-ffi/GUIDE.md#abi) · [指针与切片](projects/18-rust-ffi/GUIDE.md#safety) · [双向链接](projects/18-rust-ffi/GUIDE.md#build) |
 
+## 第三阶段　从执行器读到异步服务
+
+| 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
+|---|---|---|---|
+| [19 · mini-executor](projects/19-mini-executor/) | 单线程执行器 | [导读](projects/19-mini-executor/GUIDE.md) · [源码](projects/19-mini-executor/src/) | [Future](projects/19-mini-executor/GUIDE.md#yield-once) · [Pin](projects/19-mini-executor/GUIDE.md#pin) · [Waker](projects/19-mini-executor/GUIDE.md#wake) · [调度](projects/19-mini-executor/GUIDE.md#local) |
+
 ## 从一个问题开始
 
 - **既然都用迭代器，哪里发生了惰性求值？** 对照 [02 的三种搜索](projects/02-minigrep/src/lib.rs) 和 [05 的错误传播](projects/05-slowlog/GUIDE.md#map)。先找到谁在取下一项，再看异常时谁会停下来。

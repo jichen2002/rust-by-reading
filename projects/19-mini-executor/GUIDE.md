@@ -1,0 +1,87 @@
+## 一个任务说“稍后再来”，谁负责记住它？
+
+从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/main.rs) 的 `executor.spawn(async move { … })` 开始。这里的 `spawn` 是本项目的普通方法，只把任务放入向量。读完输入后，`executor.run()` 才在当前线程轮询它们。与 Tokio 同名函数在提交后便可独立调度的语义有区别。
+
+<a id="yield-once"></a>
+
+### 1　先跟随 draft 的第一页
+
+`for page in 1..=pages` 包含最后一页。第一页的输出记录已放入向量，执行到 `YieldOnce::default().await` 时，编译器生成的外层 Future 会去轮询这个手写的小 Future。
+
+| 这次轮询看到的 `yielded` | 动作 | `poll` 返回值 | 外层任务 |
+|---|---|---|---|
+| `false` | 改成 `true`，通知执行器再排一次 | `Poll::Pending` | 保存循环进度，交还控制权 |
+| `true` | 不再发通知 | `Poll::Ready(())` | `.await` 得到 `()`，进入下一页 |
+
+`type Output = ()` 是 `Future` 的关联类型。`Poll<Self::Output>` 是一次尝试的返回类型，额外表达“还没完成”。收到 `Ready` 之后不能假定可以再次轮询这个 Future。进入下一页后遇到的 `YieldOnce::default()` 会构造全新的状态。
+
+主循环只看外层 Future。对于三份样本，数字是从零开始的任务编号。
+
+| 刚刚轮询 | 本轮新增记录 | 返回 | 结束时队列 |
+|---|---|---|---|
+| 尚未开始 | 无 | 无 | 0、1、2 |
+| 0 | draft 1/3 | Pending | 1、2、0 |
+| 1 | memo 1/2 | Pending | 2、0、1 |
+| 2 | bill 1/1 | Ready | 0、1 |
+| 0 | draft 2/3 | Pending | 1、0 |
+| 1 | memo 2/2 | Ready | 0 |
+| 0 | draft 3/3 | Ready | 空 |
+
+一个 `poll` 可以执行很多普通语句。只有遇到尚未就绪的子计算并把 `Pending` 传出去，其他任务才有机会在本线程运行。删掉让出操作，第一份就会连打三页。若在任务中阻塞等待一秒，本线程里所有其他任务也要等。
+
+<a id="pin"></a>
+
+### 2　为什么队列里存编号，任务里还要有 Pin
+
+打开 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/lib.rs) 的 `Task<'a>` 别名，从内向外读 `Pin<Box<dyn Future<Output = ()> + 'a>>`。
+
+| 部分 | 在这里解决什么问题 |
+|---|---|
+| `dyn Future<Output = ()>` | 不同异步块有不同的匿名类型，用同一个接口轮询 |
+| `+ 'a` | 任务可以持有借用，被借数据必须满足该任务对象的有效期要求 |
+| `Box` | 拥有具体 Future，向量只需要存放大小已知的句柄 |
+| `Pin` | 限制通过安全接口移走需要地址稳定的被指向值 |
+
+异步函数暂停时可能保存对内部其他字段的借用。`Box::pin(task)` 先把任务放进固定的堆位置，再交给执行器。移动这个句柄或扩容向量不会移动堆上的任务。`task.as_mut()` 从固定的拥有型句柄取得一次 `Pin<&mut dyn Future<…>>`，正好满足 `poll` 的接收者类型。`Pin` 约束的是被指向的值，也不禁止在原地安全地修改状态。
+
+`YieldOnce` 只有一个布尔字段，自动实现 `Unpin`。所以 `poll(mut self: Pin<&mut Self>, …)` 里能直接改 `self.yielded`。`mut self` 允许可变地使用这份句柄。对于任意未知的 Future，不能假设它也能这样取出或移动。
+
+下面用标准库演示把句柄移进向量后继续轮询。这里的异步块立即完成，因而可以使用不做任何事的 Waker。
+
+```rust
+use std::future::Future;
+use std::task::{Context, Poll, Waker};
+
+let task = Box::pin(async { 3_u32 });
+let before = task.as_ref().get_ref() as *const _;
+let mut tasks = vec![task];
+assert_eq!(before, tasks[0].as_ref().get_ref() as *const _);
+let mut cx = Context::from_waker(Waker::noop());
+assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
+```
+
+<a id="wake"></a>
+
+### 3　从一次 wake 回到下一次 poll
+
+`Wake` 是标准库提供的 trait，`Ticket` 实现它。每个编号对应一个 `Arc<Ticket>`。`Waker::from(Arc::clone(ticket))` 把具体的唤醒逻辑交给标准库包装，`Context::from_waker(&waker)` 再把本轮通知方式借给 Future。这样不必手写底层的裸指针和虚表。
+
+1. `wake(self: Arc<Self>)` 消耗一个引用计数句柄。`wake_by_ref(self: &Arc<Self>)` 只借用句柄。`YieldOnce` 从 `cx.waker()` 获得 `&Waker`，当场调用后者。
+2. `queued.swap(true, Ordering::AcqRel)` 原子地写入新值并返回旧值。旧值是 `false` 的通知者才发送编号。多个唤醒可以对应一次后续轮询。交换采用获取与释放语义，让通知前的更新可以传递给后续取走标记的一方。
+3. `ready.recv()` 从标准库通道取出一个编号。暂时没有通知时，执行器线程在这里等待。不会反复遍历所有任务询问“现在好了吗”。
+4. `slots[id]` 中的 `Some((task, ticket))` 表示任务还在。执行器先清除排队标记，再轮询。顺序若反过来，`YieldOnce` 在轮询期间发出的通知会误以为自己还在队列里，于是没有下一次轮询。
+5. `Ready` 令槽位变成 `None`。保留下标可以让旧的 Waker 安全失效，`let Some(…) = … else { continue; };` 直接跳过过期编号。最后一个任务完成就退出，无须等所有外部 Waker 被释放。
+
+`Pending` 不会自动重新入队。这里的每次自唤醒对应实际的一页进展。等待网络时，若每次返回 `Pending` 都立刻自唤醒，却没有新数据，就会形成忙等。下一篇用 OS 事件来决定何时通知。
+
+<a id="local"></a>
+
+### 4　哪些值能留在本地
+
+`async move` 按值捕获名字和页数，也按值捕获 `output: &RefCell<Vec<String>>` 这份引用。引用指向 `main` 中的 `printed`，因此任务无需 `'static`。`run(self)` 在返回前消耗执行器并释放任务，后续才能用 `printed.into_inner()` 取走向量。
+
+`RefCell::borrow_mut()` 在运行时检查是否存在冲突借用，返回守卫。`output.borrow_mut().push(…)` 的临时守卫在语句末尾释放。若把守卫保存到下一次 `.await` 之后，另一任务就可能在此期间借用失败并 panic。单线程也要关心暂停点。
+
+`Executor::spawn` 没有 `Send` 约束。测试 `another_thread_can_wake_a_local_future` 把克隆出的 `Waker` 交给另一个线程，真正的 Future 和它借用的 `Cell` 仍然由原线程轮询。把通知发回来和把任务本身搬过去是两件独立的事。
+
+可核对 [Future::poll](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll)、[Pin 与 Unpin](https://doc.rust-lang.org/std/pin/)、[Wake](https://doc.rust-lang.org/std/task/trait.Wake.html)、[Waker::wake](https://doc.rust-lang.org/std/task/struct.Waker.html#method.wake)、[AtomicBool::swap](https://doc.rust-lang.org/std/sync/atomic/struct.AtomicBool.html#method.swap) 和 [Receiver::recv](https://doc.rust-lang.org/std/sync/mpsc/struct.Receiver.html#method.recv)。

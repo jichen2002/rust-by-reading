@@ -21,3 +21,7 @@
 - [object-pool · 借出对象，离开时归还](16-object-pool.md)
 - [bounded-queue · 有界队列怎样协调生产与消费](17-bounded-queue.md)
 - [rust-ffi · 跨过 Rust 和 C 的边界](18-rust-ffi.md)
+
+# 第三阶段　从执行器读到异步服务
+
+- [mini-executor · 从唤醒到下一次轮询](19-mini-executor.md)
