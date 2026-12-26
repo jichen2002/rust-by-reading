@@ -4,6 +4,8 @@
 
 [中文导读](GUIDE.md) · [命令行与搜索](src/main.rs) · [线程池](src/pool.rs) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[借用与所有权](../../READING.md#r-values) · [闭包捕获](../../READING.md#r-closures) · [线程与关闭](../../READING.md#r-threads) · [任务与所有权](../../READING.md#r-tasks) · [并发限制](../../READING.md#r-limits) · [知识速查](../../READING.md#lookup)
+
 ## 看两份日志
 
 [api.txt](fixtures/api.txt) 有四行。

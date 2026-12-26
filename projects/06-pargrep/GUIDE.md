@@ -1,5 +1,7 @@
 ## 从一条路径追到一份报告
 
+**相关路线**　[借用与所有权][r-values] · [闭包捕获][r-closures] · [线程与关闭][r-threads] · [任务与所有权][r-tasks] · [并发限制][r-limits] · [符号与库速查][lookup]
+
 `pargrep` 用两条工作线程查找 `ERROR`。输入依次是 `api.txt` 和 `db.txt`。假设第一个文件读得慢，第二个已经找到了 `ERROR connection refused`。为什么终端上的第一行仍然是第一个文件里的 `ERROR 登录超时`？
 
 从仓库根目录运行这条命令。
@@ -27,7 +29,7 @@ projects/06-pargrep/fixtures/db.txt:1:ERROR connection refused
 
 ### 从线程数到线程句柄，三个范围怎么读？
 
-入口先把线程数从 `OsString` 解析为 `usize`。和 [04 的参数解析](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#args) 一样，`ok_or_else(usage)` 处理无法借成文本的情况，`map_err(|_| usage())` 处理数字解析失败。数字能表示也不代表适合创建线程。以 `size = 2` 为例，在 [pool.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 里依次会看到以下写法。
+入口先把线程数从 `OsString` 解析为 `usize`。和 [04 的参数解析][p04-args] 一样，`ok_or_else(usage)` 处理无法借成文本的情况，`map_err(|_| usage())` 处理数字解析失败。数字能表示也不代表适合创建线程。以 `size = 2` 为例，在 [pool.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 里依次会看到以下写法。
 
 | 写法 | 选择范围 | 对线程池的作用 |
 |---|---|---|
@@ -73,7 +75,11 @@ assert!(workers.is_empty());
 - `line: &str` 指向 `text` 的一部分。`search` 返回时释放 `text`，主线程却可能很久以后才来取结果。于是只对命中的 `line` 调用 `to_owned()`，把它复制为 `String`。若只要行号，可以直接保存 `index + 1`，省去这些字符串复制。
 - `Report { path, hits }` 是同名字段简写。`path` 的借用已经结束，现在整条路径移入报告。`hits: io::Result<Vec<Hit>>` 包含结果或错误。即使打开文件就失败，主线程照样能知道是哪条路径出了问题。
 
-对照 02 · minigrep 的 [`find_loop`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#borrow)。那里由调用者保留原文，所以可以返回 `Vec<&'text str>`。在本例中，决定要复制命中行的关键是**读者拿到报告时，文件缓冲区已经释放**。即使只开一条工作线程，这个所有权关系也不变。
+对照 02 · minigrep 的 [`find_loop`][p02-borrow]。那里由调用者保留原文，所以可以返回 `Vec<&'text str>`。在本例中，决定要复制命中行的关键是**读者拿到报告时，文件缓冲区已经释放**。即使只开一条工作线程，这个所有权关系也不变。
+
+**回看**　[04 · 下次清空缓冲区前怎样保存一行][p04-buffer]
+
+**接着读**　[07 · 克隆客户端时如何复用连接池][p07-client] · [10 · 为什么子节点只弱引用父节点][p10-owners]
 
 <a id="capture"></a>
 
@@ -128,6 +134,10 @@ let first = task();
 let second = task();
 ```
 
+**回看**　[02 · 修改计数器的闭包为什么仍能过滤][p02-fn-traits] · [05 · 没有参数的闭包怎样读到 `self`][p05-capture-self]
+
+**接着读**　[07 · `async move` 怎样把环境交给任务][p07-tasks] · [16 · 捕获环境的闭包为何不能转成 `fn`][p16-fn-pointer]
+
 <a id="static"></a>
 
 ### 3. 局部创建的 `String` 为什么能满足 `'static`？
@@ -176,6 +186,8 @@ assert_eq!(query, "error");
 
 `Send` 和 `'static` 互相推不出来。`Rc<String>` 可以拥有完整的字符串，却使用非原子引用计数，不能把这个 `Rc` 送到另一条线程。局部字符串的 `&str` 可以满足 `Send`，却过不了上例的 `'static` 检查。
 
+**对照阅读**　[02 · 查询词先释放，哪些值还能用][p02-scope] · [07 · `async move` 怎样把环境交给任务][p07-tasks]
+
 <a id="job"></a>
 
 ### 4. 从泛型 `F` 和 `T` 到同一种 `Job`
@@ -203,6 +215,8 @@ assert_eq!(query, "error");
 | `Box<…>` | 队列需要按值存放统一大小的元素。`Box` 让它拥有指向对象的指针，连同动态调用所需的元数据一起移动。这里的非空捕获环境存放在堆上 |
 
 泛型和动态分发各用了一次。调用处知道传给 `submit` 的 `F` 与 `T`，编译器可以针对具体类型生成代码。到了 `worker`，它只知道 `Job`，读文件的细节都藏在这次 `job()` 调用后面。代价包括装箱分配、间接调用和每个任务自己的结果通道。如果程序永远只处理同一种搜索任务，队列也可以直接传递一个含路径、查询词和回复端的结构体，把搜索逻辑写进工作线程。
+
+**对照阅读**　[05 · 多种错误怎样转成同一个返回类型][p05-output] · [21 · 哪些任务可以跨工作线程调度][p21-future]
 
 <a id="queue"></a>
 
@@ -246,6 +260,8 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 
 `pool.rs` 的测试用两条线程复现这个差别。第一项任务先发出“已经开始”的信号，然后等测试放行。测试在放行前要求第二项和第三项返回线程 ID。正确实现中，另一个工作线程连续接下这两项工作。若执行任务时仍持锁，第二项就无法返回。测试用通道安排先后，超时只负责让死锁表现为测试失败。
 
+**接着读**　[17 · 共享队列和传递元素分别要求什么][p17-send] · [17 · 条件变量返回后还要重查状态][p17-wait]
+
 <a id="order"></a><a id="p06-order"></a>
 
 ### 6. 怎么让第二份报告先到、第一份报告先写？
@@ -267,7 +283,7 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 | 先提交 A、B、C，再按输入顺序接收（本例） | 可以搜索 B，发回结果后继续搜索 C |
 | 先提交 A、B，任一项完成就回收它，再补一个任务 | 若先收到 B，就能提交 C，最多保留两个尚未回收的任务 |
 
-[线程池测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 用通道让第一项停在 `gate.recv()`。主线程收到第二项的结果后才提交第三项，直到第三项也返回才放行第一项。这个顺序证明，即使没有一次提交全部工作，也能让任务重叠执行。测试预先知道该等第二项。面对完成顺序未知的文件，可以用共享的完成通道携带序号，或对照 [07 如何回收任意完成的任务再补位](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#limit)。
+[线程池测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 用通道让第一项停在 `gate.recv()`。主线程收到第二项的结果后才提交第三项，直到第三项也返回才放行第一项。这个顺序证明，即使没有一次提交全部工作，也能让任务重叠执行。测试预先知道该等第二项。面对完成顺序未知的文件，可以用共享的完成通道携带序号，或对照 [07 如何回收任意完成的任务再补位][p07-limit]。
 
 **什么时候输出？** 本例的 `write_reports` 按输入顺序等待。标准库的 `channel` 是无界通道，`send` 无须等对方执行 `recv`。如果 A 特别慢，先完成的 B、C 就要占用内存等它。即使采用第三种策略，提前收回的报告也得按序号暂存，限制在途任务数并不能单独限制这部分内存。
 
@@ -297,11 +313,15 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 
 这套关闭方式有边界。输出失败时已提交的工作仍会继续，若某次读取一直不结束，`join` 也会一直等待。线程因为 panic 退出时，析构函数会忽略这次 `join` 的错误，继续等待其余线程。这个小型线程池没有补充工作线程或重试任务的机制。普通文件 IO 错误通过 `Result` 传递，不需要靠 panic 退出。
 
+**接着读**　[17 · 输入出错时先关闭队列再返回][p17-close]
+
 <a id="gate"></a>
 
 ### 两条测试通道分别证明什么？
 
 [线程池单测](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/src/pool.rs) 里的 `started.send(thread::current().id())` 把当前线程的 `ThreadId` 发给测试端。收到它之后，测试知道第一项已经开始，还没有放行。另一条通道传的是 `()`，因为 `release.send(())` 只需要让 `gate.recv()` 能返回，无须携带业务数据。`recv_timeout` 为异常等待设置上限，正常路径依靠消息决定先后。最后一项测试在 `drop(pool)` 返回后使用 `try_recv`，要求结果此时已经就绪。若改用阻塞的 `recv`，即使析构没有等线程做完，测试也可能因为额外等待而通过。
+
+**接着读**　[08 · 提交成功还要再等一次回信][p08-reply]
 
 ### 核对依据
 
@@ -309,3 +329,27 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 - [Rust by Example · 两种 `'static` 用法](https://doc.rust-lang.org/rust-by-example/scope/lifetime/static_lifetime.html) · [Rust Reference · 静态项](https://doc.rust-lang.org/reference/items/static-items.html)
 - [`Arc` 的线程安全条件](https://doc.rust-lang.org/std/sync/struct.Arc.html#thread-safety) · [`MutexGuard`](https://doc.rust-lang.org/std/sync/struct.MutexGuard.html) · [Rust Book · 线程池与锁的作用域](https://doc.rust-lang.org/book/ch21-02-multithreaded.html)
 - [`mpsc::channel`](https://doc.rust-lang.org/std/sync/mpsc/fn.channel.html) · [`Receiver::recv`](https://doc.rust-lang.org/std/sync/mpsc/struct.Receiver.html#method.recv) · [Rust Book · 关闭线程池](https://doc.rust-lang.org/book/ch21-03-graceful-shutdown-and-cleanup.html)
+
+[lookup]: ../../READING.md#lookup
+[p02-borrow]: ../02-minigrep/GUIDE.md#borrow
+[p02-fn-traits]: ../02-minigrep/GUIDE.md#fn-traits
+[p02-scope]: ../02-minigrep/GUIDE.md#scope
+[p04-args]: ../04-tail/GUIDE.md#args
+[p04-buffer]: ../04-tail/GUIDE.md#buffer
+[p05-capture-self]: ../05-slowlog/GUIDE.md#capture-self
+[p05-output]: ../05-slowlog/GUIDE.md#output
+[p07-client]: ../07-httpcheck/GUIDE.md#client
+[p07-limit]: ../07-httpcheck/GUIDE.md#limit
+[p07-tasks]: ../07-httpcheck/GUIDE.md#tasks
+[p08-reply]: ../08-kvserve/GUIDE.md#reply
+[p10-owners]: ../10-treefs/GUIDE.md#owners
+[p16-fn-pointer]: ../16-object-pool/GUIDE.md#fn-pointer
+[p17-close]: ../17-bounded-queue/GUIDE.md#close
+[p17-send]: ../17-bounded-queue/GUIDE.md#send
+[p17-wait]: ../17-bounded-queue/GUIDE.md#wait
+[p21-future]: ../21-mini-runtime/GUIDE.md#future
+[r-closures]: ../../READING.md#r-closures
+[r-limits]: ../../READING.md#r-limits
+[r-tasks]: ../../READING.md#r-tasks
+[r-threads]: ../../READING.md#r-threads
+[r-values]: ../../READING.md#r-values

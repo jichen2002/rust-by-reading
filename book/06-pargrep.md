@@ -2,6 +2,8 @@
 
 两个工作线程抢到任务的次序可以变化，文件的输出顺序仍然固定。跟着一条任务看它带走了什么，又带回来什么。 [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/06-pargrep)
 
+{{#include links.md}}
+
 {{#include ../projects/06-pargrep/GUIDE.md}}
 
 ## 对照完整源码
