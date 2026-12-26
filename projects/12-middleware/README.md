@@ -4,6 +4,8 @@
 
 [精读导读](GUIDE.md) · [服务链](src/lib.rs) · [入口](src/main.rs) · [样本](fixtures/paths.txt) · [CLI 测试](tests/cli.rs)
 
+**跨篇阅读**　[泛型与关联类型](../../READING.md#r-types) · [静态与动态分发](../../READING.md#r-dispatch) · [并发限制](../../READING.md#r-limits) · [知识速查](../../READING.md#lookup)
+
 ## 同一份输入跑两次
 
 从仓库根目录运行。每次启动都有两次独立额度。
