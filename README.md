@@ -22,6 +22,7 @@
 | 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
 |---|---|---|---|
 | [09 · lru-cache](projects/09-lru-cache/) | 小容量 LRU 缓存 | [导读](projects/09-lru-cache/GUIDE.md) · [源码](projects/09-lru-cache/src/) | [泛型约束](projects/09-lru-cache/GUIDE.md#bounds) · [Borrow 与 ?Sized](projects/09-lru-cache/GUIDE.md#borrow) · [字段借用](projects/09-lru-cache/GUIDE.md#fields) |
+| [10 · treefs](projects/10-treefs/) | 内存文件系统 | [导读](projects/10-treefs/GUIDE.md) · [源码](projects/10-treefs/src/) | [Rc 与 Weak](projects/10-treefs/GUIDE.md#owners) · [RefCell](projects/10-treefs/GUIDE.md#borrow) · [作用域](projects/10-treefs/GUIDE.md#walk) |
 
 ## 从一个问题开始
 

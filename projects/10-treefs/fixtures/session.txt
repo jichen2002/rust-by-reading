@@ -1,0 +1,10 @@
+mkdir notes
+cd notes
+write todo 阅读 Rust
+mkdir archive
+pwd
+ls
+cat todo
+cd ..
+pwd
+ls
