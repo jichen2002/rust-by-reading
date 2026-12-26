@@ -17,6 +17,7 @@ pub struct MiniVec<T> {
     owns: PhantomData<T>,
 }
 
+// 空容器里还没有 T，所以实现 Default 不必要求 T: Default。
 impl<T> Default for MiniVec<T> {
     fn default() -> Self {
         Self::new()
@@ -28,6 +29,7 @@ impl<T> MiniVec<T> {
     pub fn new() -> Self {
         Self {
             buf: Buffer {
+                // 先放一个非空且按 T 对齐的占位地址。它不能用来读写非零大小的数据。
                 ptr: NonNull::dangling(),
                 // T 默认满足 Sized，编译时已知的字节数仍可以是 0，例如 ()。
                 // 这时容量只受元素计数上限约束，无须为元素分配字节。
@@ -70,7 +72,8 @@ impl<T> MiniVec<T> {
 
 impl<T> Drop for MiniVec<T> {
     fn drop(&mut self) {
-        // 构造切片裸指针时只指定有效前缀。把析构交给整个切片，保留标准的展开清理。
+        // live 的类型是 *mut [T]，携带地址和长度。这里只构造裸指针，没有创建 &mut [T]。
+        // 只指定有效前缀。把析构交给整个切片，保留标准的展开清理。
         let live = ptr::slice_from_raw_parts_mut(self.buf.ptr.as_ptr(), self.len);
         // SAFETY: len 个值仍由本容器独占，全部已初始化且对齐，本次恰好析构一次。
         unsafe { ptr::drop_in_place(live) };
@@ -86,6 +89,7 @@ struct Buffer<T> {
 
 /// 计算翻倍后的槽数和布局。在触碰分配器之前拒绝个数溢出和字节数超限。
 fn next_layout<T>(cap: usize) -> (usize, Layout) {
+    // .max(1) 让初次扩容从零变成一个槽。乘法溢出时 expect 已经触发 panic。
     let next = cap.checked_mul(2).expect("容量溢出").max(1);
     let layout = Layout::array::<T>(next).expect("数组布局超出允许范围");
     (next, layout)
@@ -105,6 +109,7 @@ impl<T> Buffer<T> {
             // 对齐相同，新大小非零且通过布局检查。此时没有借出的切片。
             unsafe { realloc(self.ptr.as_ptr().cast(), old, new_layout.size()) }
         };
+        // raw 是 *mut u8，赋值目标 NonNull<T> 让 cast 推断出 *mut T。转换只改变指针类型。
         // 返回空指针表示分配失败。标准分配错误处理函数不返回，成功才更新元数据。
         self.ptr = NonNull::new(raw.cast()).unwrap_or_else(|| handle_alloc_error(new_layout));
         self.cap = next;
@@ -130,6 +135,8 @@ mod tests {
 
     #[test]
     fn grows_and_reuses_slots_without_duplicating_owners() {
+        // 每个 Tracked 都借用同一个 Cell。get 复制计数，set 经共享引用写回新值。
+        // 这里用单线程内部可变性统计析构次数，不用给每个元素独占的 &mut 引用。
         struct Tracked<'a>(&'a Cell<usize>);
         impl Drop for Tracked<'_> {
             fn drop(&mut self) {
@@ -142,6 +149,7 @@ mod tests {
         for _ in 0..33 {
             values.push(Tracked(&drops));
         }
+        // last 仍拥有取出的值。复用空槽不会析构它，drop(values) 也只负责留下的元素。
         let last = values.pop().unwrap();
         values.push(Tracked(&drops));
         assert_eq!(drops.get(), 0);
@@ -154,10 +162,12 @@ mod tests {
     #[test]
     fn zst_still_has_one_drop_per_logical_value() {
         static DROPS: AtomicUsize = AtomicUsize::new(0);
+        // 提高地址对齐要求，仍不引入任何字段。Flag 不占字节，无法把对计数器的引用存进去。
         #[repr(align(64))]
         struct Flag;
         impl Drop for Flag {
             fn drop(&mut self) {
+                // 原子加一并返回旧值，这里只用副作用。Relaxed 不承担发布其他数据的职责。
                 DROPS.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -168,6 +178,7 @@ mod tests {
         }
         assert_eq!(flags.as_slice().len(), 7);
         assert!(flags.as_slice().as_ptr().is_aligned());
+        // pop 返回 Some(Flag)。销毁整个 Option 时，它持有的 Flag 也会被析构。
         drop(flags.pop());
         assert_eq!(DROPS.load(Ordering::Relaxed), 1);
         drop(flags);
@@ -183,6 +194,7 @@ mod tests {
             values.push(Aligned(n));
             assert!(values.as_slice().as_ptr().is_aligned());
         }
+        // rev 反向取出范围中的整数，从 19 到 0，恰好对应弹出顺序。
         for n in (0..20).rev() {
             assert_eq!(values.pop().unwrap().0, n);
         }
@@ -191,11 +203,14 @@ mod tests {
 
     #[test]
     fn rejects_count_and_layout_overflow_without_allocating() {
+        // catch_unwind 在栈展开时把 panic 转成 Err。先触发槽数翻倍溢出，
+        // 再让槽数仍可表示、但总字节数超过合法布局上限。两次都不会真的申请内存。
         assert!(catch_unwind(|| next_layout::<u8>(usize::MAX)).is_err());
         assert!(catch_unwind(|| next_layout::<u64>(isize::MAX as usize / 8)).is_err());
         // () 无需存储字节。用模块内的字段模拟已经有 usize::MAX 个逻辑元素。
         let mut units = MiniVec::<()>::new();
         units.len = usize::MAX;
+        // move 把整个容器交给闭包，展开后外层不会再使用这个模拟边界状态的值。
         assert!(catch_unwind(move || units.push(())).is_err());
     }
 
@@ -212,6 +227,7 @@ mod tests {
         assert!(
             catch_unwind(|| {
                 let mut values = MiniVec::new();
+                // 仅中间一项会 panic。计数达到 3 才能说明清理过程仍访问了最后一项。
                 for broken in [false, true, false] {
                     values.push(Item(broken));
                 }

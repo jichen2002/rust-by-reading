@@ -8,6 +8,8 @@
 
 `main.rs` 通过 `use mini_vec::MiniVec;` 导入本包的库。包名里的连字符在 Rust 路径里换成下划线。`MiniVec::new()` 创建空容器，第一次 `draft.push(text.to_owned())` 让编译器知道这里的 `T` 是 `String`。`line.strip_prefix("add ")` 只借出当前输入行的一部分，`to_owned` 把这段内容复制为能独立存活的字符串。
 
+反过来看 `draft.pop().ok_or_else(invalid)?;`。`pop` 的返回值是 `Option<String>`。空容器得到 `None`，此时才调用捕获了行号的 `invalid`，把失败变成 `io::Error`。非空时得到 `Some(String)`，`ok_or_else` 将它变为 `Ok(String)`，`?` 取出其中的所有权。语句没有绑定这个值，因此分号处就会释放这段正文。可对照 [02 的借用结束与变量析构](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use)。
+
 按元素计数的 `len`、按槽计数的 `cap` 和每槽的字节数 `size_of::<T>()` 要分开看。`String` 自身负责管理正文的字节。扩容时移动的是连续排列的 `String` 值，无须逐个复制它们拥有的正文。
 
 | 指令 | len | cap | 数组仍拥有的值 |
@@ -110,6 +112,18 @@ println!("{}", old[0]);
 最后看零大小类型。`()` 和没有字段的 `struct Flag;` 可以不占任何字节，但 `Flag` 仍然可以实现 `Drop`。这时本项目令 `cap = usize::MAX`，使用 `NonNull::dangling()` 提供对齐的非空占位指针。它没有关联的可读写字节，不能拿来访问非零大小的数据。零大小元素的逻辑数量由 `len` 记录，偏移的字节数始终是零。计数仍然要检查溢出，弹出和销毁仍要按元素个数执行。
 
 测试给 `Flag` 加上 `#[repr(align(64))]` 后追加 7 次，弹出并释放一个，再销毁整个容器。累计析构次数从 1 到 7。另一项测试使用带实际数据且按 256 字节对齐的类型，检查每轮扩容后的地址和取回的内容。
+
+#### 怎样验证“恰好释放一次”？
+
+[库中的三个测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/15-mini-vec/src/lib.rs) 让析构函数留下可以观察的计数。只比较最终输出看不出这些差别。
+
+| 测试对象 | 如何记录 | 为什么这个数值重要 |
+|---|---|---|
+| `Tracked<'_>` | 每项借用同一个 `Cell<usize>`。通过共享引用也能 `get` 旧数、`set` 新数，见 [11 的观测计数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/GUIDE.md#lazy) | 追加 33 项，弹出一项保存在 `last`，再添加一项。此时计数为 0，销毁容器后为 33，单独销毁 `last` 才到 34 |
+| `Flag` | 空结构体没有字段，析构时访问函数内声明的 `static DROPS`。`AtomicUsize` 允许共享访问，`fetch_add` 原子加一 | `#[repr(align(64))]` 把对齐要求提高到 64 字节。即使大小为 0，`is_aligned()` 仍必须为真，析构也仍按逻辑数量执行 |
+| `Item(bool)` | 先计数，仅中间那一项触发 panic。`catch_unwind` 在栈展开时把失败交回测试 | 必须同时看到 `Err` 和累计 3 次析构，才能确认异常发生且最后一项也被清理 |
+
+计数器仅记录事件次数，没有依靠它传递其他内存里的值。这里使用 `Ordering::Relaxed`，具体保证可对照 [17 的等待次数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#ordering)。[`catch_unwind`](https://doc.rust-lang.org/std/panic/fn.catch_unwind.html) 只能捕获发生栈展开的 panic，不能拦截进程中止。
 
 ### 核对依据
 
