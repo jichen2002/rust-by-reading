@@ -1,0 +1,90 @@
+## 动态数组里的三个数字
+
+从仓库根目录运行 `cargo run -q -p mini-vec < projects/15-mini-vec/fixtures/draft.txt`，得到“标题”和“正文”两行。程序先添加三行，撤销两行，再添加一行。最后重新用到的那个槽，原来归谁所有？
+
+<a id="invariant"></a>
+
+### 1. 从编辑器的安全接口开始
+
+`main.rs` 通过 `use mini_vec::MiniVec;` 导入本包的库。包名里的连字符在 Rust 路径里换成下划线。`MiniVec::new()` 创建空容器，第一次 `draft.push(text.to_owned())` 让编译器知道这里的 `T` 是 `String`。`line.strip_prefix("add ")` 只借出当前输入行的一部分，`to_owned` 把这段内容复制为能独立存活的字符串。
+
+按元素计数的 `len`、按槽计数的 `cap` 和每槽的字节数 `size_of::<T>()` 要分开看。`String` 自身负责管理正文的字节。扩容时移动的是连续排列的 `String` 值，无须逐个复制它们拥有的正文。
+
+| 指令 | len | cap | 数组仍拥有的值 |
+|---|---:|---:|---|
+| 初始 | 0 | 0 | 空 |
+| `add 标题` | 1 | 1 | 标题 |
+| `add 草稿` | 2 | 2 | 标题、草稿 |
+| `add 第三行` | 3 | 4 | 标题、草稿、第三行 |
+| `undo` | 2 | 4 | 标题、草稿 |
+| `undo` | 1 | 4 | 标题 |
+| `add 正文` | 2 | 4 | 标题、正文 |
+
+`MiniVec<T>` 内部由 `Buffer<T>` 管理地址和容量，外层字段 `len` 管理已经初始化的元素。每个安全方法入口和正常返回时都要满足三件事。
+
+1. `len <= cap`。只有 `0..len` 是合法的 `T`，余下的槽不能作为 `T` 读取或析构。
+2. 对于有大小且容量大于零的数组，`ptr` 指向独占的、按 `T` 对齐的整块分配。其余情况指针也要非空、对齐，但没有需要释放的存储。
+3. 每个仍在数组内的值都由它负责析构。取走的值交给调用者，不能重复释放。
+
+`NonNull<T>` 排除了空指针值。它无法证明目标已经初始化、存储仍有效或当前拥有独占访问权。`PhantomData<T>` 是零大小标记，让类型显式表达“逻辑上持有 T”，可参与型变和自动 trait 等静态分析。当前结构已有 `Drop` 实现，编译器的析构检查已会考虑泛型 `T`，这里保留标记是为了写明拥有关系。标记本身不会执行元素析构，也不会让裸指针自动获得跨线程共享能力。
+
+<a id="allocation"></a>
+
+### 2. 第三次追加为什么申请四个槽？
+
+`push` 开始时用 `checked_add(1)` 计算下一长度。已有 2 个值且容量正好为 2 时，下一长度 3 超出容量，进入 `Buffer::grow`。这个例子选择容量翻倍，首次从 0 增至 1。这里的增长策略由本项目决定。
+
+| 步骤 | 具体保障 |
+|---|---|
+| `cap.checked_mul(2)` | 先检查元素个数能否用 `usize` 表示 |
+| `Layout::array::<T>(next)` | 根据元素大小和对齐计算字节布局，拒绝超过 `isize::MAX` 等不合法的布局 |
+| `alloc(new_layout)` | 第一次分配。这里已排除零大小类型，也保证槽数至少为 1 |
+| `realloc(ptr, old, new_layout.size())` | 非首次扩容使用旧容量重建原布局。元素类型没变，对齐不变。成功时保留旧内容，新增加的空间仍未初始化 |
+
+两个溢出检查都在访问分配器之前进行。这里用标准库直接观察布局，整个片段不申请内存。
+
+```rust
+use std::alloc::Layout;
+
+let four = Layout::array::<u64>(4).unwrap();
+assert_eq!(four.size(), 32);
+assert_eq!(four.align(), std::mem::align_of::<u64>());
+assert!(Layout::array::<u64>(usize::MAX).is_err());
+```
+
+`realloc` 可能移动分配。成功后必须改用返回的指针，即使地址看起来没有变化。`NonNull::new(raw.cast())` 把字节指针转成目标元素指针并检查是否为空。空指针表示分配失败，`handle_alloc_error` 负责不返回的错误处理。只有成功后才保存新容量。扩容有时需要移动已有的全部元素，连续追加时翻倍策略让平均每次搬移的元素数保持常数量级。
+
+<a id="unsafe"></a>
+
+### 3. 逐个检查裸指针操作
+
+`unsafe { … }` 允许在这个块里执行某些需要额外前提的操作。调用者只看到安全的 `push`、`pop` 和 `as_slice`，所以实现者必须为它们接受的全部合法输入维护上述条件。`// SAFETY:` 是说明推理依据的注释约定，编译器不会替我们验证它。
+
+**追加。** `ptr.as_ptr()` 得到 `*mut T`，`add(self.len)` 以元素为单位偏移。扩容检查已保证这个位置在容量之内。`write(value)` 直接初始化槽，跳过对旧内容的析构。如果用普通赋值替换，可能试图析构一个从未初始化过的 `String`。写成功后才增加长度。
+
+**弹出。** `self.len.checked_sub(1)?` 遇到 0 就从返回 `Option<T>` 的 `pop` 返回 `None`。非空时先缩短有效前缀，再用 `read()` 按值取出刚移出前缀的元素。`read` 不会清除槽里的旧字节，容器必须从此把它当成未初始化位置。`undo` 的成功路径里，取出的 `String` 在语句末释放。后来再追加“正文”时直接用 `write` 覆盖该位置即可。
+
+**借用。** `slice::from_raw_parts(ptr, len)` 要求同一块存储中的有效前缀，非空且对齐的指针，合法的总字节数，以及借用期间稳定的内容。若传入 `cap`，样例最后两个未初始化的槽也会被当成 `String`。`as_slice(&self) -> &[T]` 依靠生命周期省略把返回切片与 `&self` 关联起来。切片还要使用时，安全代码不能再借到 `&mut self` 去扩容。下面用接口相同的标准容器展示编译器阻止的调用顺序。
+
+```compile_fail,E0502
+let mut lines = vec![String::from("标题")];
+let old = lines.as_slice();
+lines.push(String::from("正文"));
+println!("{}", old[0]);
+```
+
+<a id="drop"></a>
+
+### 4. 数组离开作用域时会发生什么？
+
+`MiniVec::drop` 用 `ptr::slice_from_raw_parts_mut` 构造有效前缀的切片裸指针，交给 `ptr::drop_in_place` 原地析构。样例里会依次释放“标题”和“正文”。当元素的析构函数在正常执行中首次 panic 且程序使用栈展开时，切片的清理逻辑仍会尝试析构其余元素。
+
+随后 Rust 自动析构字段。`Buffer::drop` 以 **cap = 4** 对应的布局调用 `dealloc`，即使最终只剩 2 个值，也必须和申请时的布局一致。把原始分配放在独立的字段里，使外层析构展开时也能运行字段清理。遇到进程中止或展开途中再次 panic，不能依赖后续析构。
+
+最后看零大小类型。`()` 和没有字段的 `struct Flag;` 可以不占任何字节，但 `Flag` 仍然可以实现 `Drop`。这时本项目令 `cap = usize::MAX`，使用 `NonNull::dangling()` 提供对齐的非空占位指针。它没有关联的可读写字节，不能拿来访问非零大小的数据。零大小元素的逻辑数量由 `len` 记录，偏移的字节数始终是零。计数仍然要检查溢出，弹出和销毁仍要按元素个数执行。
+
+测试给 `Flag` 加上 `#[repr(align(64))]` 后追加 7 次，弹出并释放一个，再销毁整个容器。累计析构次数从 1 到 7。另一项测试使用带实际数据且按 256 字节对齐的类型，检查每轮扩容后的地址和取回的内容。
+
+### 核对依据
+
+[Rustonomicon · 零大小类型](https://doc.rust-lang.org/nomicon/vec/vec-zsts.html) · [PhantomData](https://doc.rust-lang.org/nomicon/phantom-data.html) · [布局](https://doc.rust-lang.org/std/alloc/struct.Layout.html) · [分配器的 realloc 契约](https://doc.rust-lang.org/std/alloc/trait.GlobalAlloc.html#method.realloc) · [ptr::write](https://doc.rust-lang.org/std/ptr/fn.write.html) · [ptr::read](https://doc.rust-lang.org/std/ptr/fn.read.html) · [切片的前提](https://doc.rust-lang.org/std/slice/fn.from_raw_parts.html) · [drop_in_place](https://doc.rust-lang.org/std/ptr/fn.drop_in_place.html)

@@ -17,3 +17,4 @@
 - [middleware · 组合请求处理流程](12-middleware.md)
 - [logmacro · 从宏调用读到结构化日志](13-logmacro.md)
 - [derive-builder · 让编译器生成构造器](14-derive-builder.md)
+- [mini-vec · 管理一段连续内存](15-mini-vec.md)

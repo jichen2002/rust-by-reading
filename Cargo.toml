@@ -16,6 +16,7 @@ members = [
     "projects/13-logmacro",
     "projects/14-derive-builder",
     "projects/14-derive-builder/builder-macro",
+    "projects/15-mini-vec",
 ]
 resolver = "3"
 
