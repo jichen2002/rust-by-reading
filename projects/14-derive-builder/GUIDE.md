@@ -19,6 +19,17 @@
 
 调用 `build()` 消耗构建器，把三个值按声明顺序取出。没有 `!` 的那一行跳过 `urgent` 调用，最后用 `bool::default()` 得到 `false`。没有正文时，`body` 仍为 `None`，由 `ok_or(...)?` 提前返回错误。
 
+[命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/src/main.rs) 先用 `args_os` 保留系统路径，再用 `fs::read_to_string` 读入 UTF-8 文本。`render(&input)` 在内存中组装报告。假如第二行是 `支付|`，`split_once('|')` 仍能返回两段切片，但 `body` 为空，程序跳过设置。错误沿下列路径返回。
+
+| 经过哪一步 | 失败时得到什么 |
+|---|---|
+| `build()`，再由 `parse` 原样返回 | `Err("缺少字段 body")`，错误值是 `&'static str` |
+| `render` 里的 `map_err` | 用从 0 开始的 `i` 加一，得到带行号的 `String`。`?` 提前返回，第一行留在局部缓冲里的内容一并释放 |
+| `run` 里的 `jobs::render(&input)?` | 错误类型已经是 `String`，直接传给 `main`。标准输出的 `write_all` 尚未执行 |
+| `main` | `eprintln!` 写诊断，`ExitCode::FAILURE` 告知调用进程失败 |
+
+[集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/tests/cli.rs) 会分别检查退出码、诊断和空的标准输出。整份报告在校验成功后才开始写，真正写设备时若遇到故障，已经写出的字节仍可能可见。
+
 下面的普通 Rust 片段演示一个槽位怎样改变，不依赖任何宏库。
 
 ```rust
@@ -87,13 +98,15 @@ struct Batch<T, const N: usize = 2> where T: Copy { values: [T; N] }
 
 `Job` 还带有生命周期实参 `'a`。把字段类型 `&'a str` 放进构建器时，构建器也必须声明这份生命周期。`split_for_impl` 让声明和使用处各自保留合法语法，避免把默认值复制进 `impl` 参数列表。
 
+[`jobs.rs` 中的测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/src/jobs.rs) 使用带 `extra: T` 字段的 `Batch`。`Batch::<u32>::builder()` 显式写出 `T`，省略的 `N` 用默认值 2。另一处 `Batch::builder().values([4])` 把整组参数交给类型推断，数组长度把 `N` 确定为 1。这里的 `const N: usize = 2` 是类型声明上的参数默认值，`#[builder(default)]` 则决定 `build` 怎样填入未设置的字段，两者各自生效。
+
 只有标了默认值的字段需要满足 `Default`。宏取出相应的字段类型，以 `parse_quote!` 建立新的谓词，放到 `build` 方法的 `where` 子句上。例如 `Vec<T>: Default` 并不要求每个元素 `T` 实现 `Default`。这个约束在编译时检查，即使调用者每次都会主动设置这个字段，也必须成立。
 
 <a id="expanded"></a>
 
 ### 4　看一次重复生成，再读展开版
 
-`quote!` 接收一段 Rust 语法模板。`#id` 插入变量里的标识符，`#ty` 插入字段类型，`#( ... )*` 同步遍历其中使用的序列。宏循环每次把字段名、类型和初始化表达式分别存进三个向量，保证同一位置描述同一字段。
+对照 [13 的声明宏重复](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/GUIDE.md#expand)。那里 `$( … ),*` 重复的是匹配到的字段，这里 `quote!` 接收一段 Rust 语法模板。`#id` 插入变量里的标识符，`#ty` 插入字段类型，`#( ... )*` 同步遍历其中使用的序列。宏循环每次把字段名、类型和初始化表达式分别存进三个向量，保证同一位置描述同一字段。
 
 ```text
 #(#names: ::core::option::Option<#types>,)*
@@ -111,7 +124,7 @@ urgent: ::core::option::Option<bool>,
 
 如果原字段本来就是 `Option<T>`，对应槽位是 `Option<Option<T>>`。从未设置是外层 `None`，主动设置为空是 `Some(None)`。未标记默认值的字段只接受后者或具体值，这正是宏不必猜测字段类型含义的原因。
 
-`handwritten_and_derived_agree` 同时调用手写版与派生版，对照覆盖、默认值和缺字段三条路径。宏库单元测试还把故意写错的声明交给 `expand`，不会把错误代码混进正常程序。
+`handwritten_and_derived_agree` 同时调用手写版与派生版，对照覆盖、默认值和缺字段三条路径。宏库单元测试中的 `syn::parse_str(source)` 把字符串解析成 `DeriveInput`，再把这些语法合法但不满足本宏要求的声明交给 `expand`。例如，元组结构体 `struct X(String);` 能被 `syn` 解析，`expand` 却找不到可用作方法名的具名字段。`unwrap_err()` 断言展开失败，`contains(reason)` 再核对诊断的具体原因。
 
 ### 核对依据
 

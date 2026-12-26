@@ -1,6 +1,8 @@
 //! 给带命名字段的结构体生成按值构建器。先看入口 Builder，再看 expand 生成的三段代码。
 //! 使用者的原始结构体由编译器保留，这里的输出只追加新定义。
 
+// 与编译器交换 proc_macro::TokenStream。内部 expand 返回 proc_macro2 的同名类型，
+// 这样普通单元测试也能调用 expand，最后在入口用 into() 转回编译器需要的类型。
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Error, Field, Fields, parse_macro_input, parse_quote};
@@ -72,6 +74,7 @@ fn defaulted(field: &Field) -> syn::Result<bool> {
 fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let name = &input.ident;
     let vis = &input.vis;
+    // quote 库的 format_ident! 构造语法树里的名字。后续 #builder 插入这个标识符。
     let builder = format_ident!("{}Builder", name);
     let fields = match &input.data {
         Data::Struct(data) => match &data.fields {
@@ -95,6 +98,7 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     for field in fields {
         // Fields::Named 保证每个字段有名字，语法树以 Option 兼容其他种类的字段。
         let id = field.ident.as_ref().expect("具名字段必有名称");
+        // r# 是原始标识符前缀，r#build 和 build 会生成同名方法，都需拒绝。
         if id == "build" || id == "r#build" {
             return Err(Error::new_spanned(id, "build 是构建器的保留方法名"));
         }
@@ -117,6 +121,8 @@ fn expand(input: DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     // 声明、impl 和类型实参位置的写法不同。保留用户的 where 子句和泛型默认值。
     let generics = &input.generics;
     let (impl_params, args, predicates) = generics.split_for_impl();
+    // 单独创建一组空泛型信息。make_where_clause 按需创建或借出 where 子句，
+    // parse_quote! 把插入字段类型后的片段解析为 push 所要求的 syn::WherePredicate。
     let mut method = syn::Generics::default();
     for ty in defaults {
         method
@@ -172,6 +178,8 @@ mod tests {
             ),
             ("#[builder(default)] struct X { x: bool }", "放在字段上"),
         ] {
+            // syn::parse_str 的目标由下行 expand 的形参推断为 DeriveInput。
+            // 样本都是合法 Rust 声明，所以解析应成功。unwrap_err 检查展开才会拒绝它们。
             let input = syn::parse_str(source).unwrap();
             assert!(expand(input).unwrap_err().to_string().contains(reason));
         }

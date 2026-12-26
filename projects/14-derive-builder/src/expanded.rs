@@ -70,6 +70,7 @@ where
 
 #[test]
 fn handwritten_and_derived_agree() {
+    // as 只给导入的类型起本地别名。这里的 Job 指手写版，Derived 指 jobs 模块的派生版。
     use crate::jobs::Job as Derived;
 
     let hand = Job::builder()
@@ -90,6 +91,7 @@ fn handwritten_and_derived_agree() {
     );
     assert_eq!((actual.body, actual.urgent), (2, false));
 
+    // 这条链没有调用 body，无法根据实参推断 T。用 ::<i32> 明确正文类型。
     let hand = Job::<i32>::builder().urgent(true).label("支付").build();
     let actual = Derived::<i32>::builder().urgent(true).label("支付").build();
     assert_eq!(hand.err(), actual.err());
