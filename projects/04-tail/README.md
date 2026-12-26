@@ -4,6 +4,8 @@
 
 [入口](src/main.rs) · [窗口和读写函数](src/lib.rs) · [中文导读](GUIDE.md) · [窗口测试](tests/window.rs) · [进程测试](tests/cli.rs)
 
+**跨篇阅读**　[借用与所有权](../../READING.md#r-values) · [惰性迭代](../../READING.md#r-iter) · [泛型与关联类型](../../READING.md#r-types) · [静态与动态分发](../../READING.md#r-dispatch) · [同步与异步 IO](../../READING.md#r-network) · [知识速查](../../READING.md#lookup)
+
 ## 从文件读取
 
 [events.txt](fixtures/events.txt) 里有五行。
@@ -35,4 +37,4 @@
 - 参数错误、无法打开文件、读取失败、非 UTF-8、写出或刷新失败都会报告错误并以失败状态退出。读取阶段失败时没有输出，写出阶段失败时可能已经输出部分内容。
 - 窗口中最多保留 N 行，此外还有读取中的一行和 IO 缓冲区。单行可以很大，旧字符串还可能保留曾经使用过的容量。N 限制行数，内存没有固定字节上限。
 
-`cargo test -p tail --locked` 同时验证真实管道和内存输入。阅读时可以从 [输入为什么不同](GUIDE.md#generic)、[旧行去了哪里](GUIDE.md#buffer) 或 [三种遍历](GUIDE.md#iter) 直接进入。
+`cargo test -p tail --locked` 同时验证真实管道和内存输入。阅读时可以从 [输入为什么不同](GUIDE.md#generic)、[旧行去了哪里](GUIDE.md#buffer) 或 [三种遍历](GUIDE.md#iter) 直接进入。测试还可以[替换读取器和写入器](GUIDE.md#io-test)，在内存中观察错误如何传出。

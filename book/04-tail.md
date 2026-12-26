@@ -14,4 +14,6 @@
 {{#include ../projects/04-tail/src/main.rs}}
 ```
 
+{{#include links.md}}
+
 {{#include ../projects/04-tail/GUIDE.md}}
