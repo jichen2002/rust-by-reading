@@ -4,6 +4,8 @@
 
 [导读](GUIDE.md) · [两个迭代器](src/lib.rs) · [入口](src/main.rs) · [端到端测试](tests/cli.rs)
 
+**跨篇阅读**　[惰性迭代](../../READING.md#r-iter) · [知识速查](../../READING.md#lookup)
+
 ## 五个样本，四个区间
 
 [bytes.txt](fixtures/bytes.txt) 的每一行是一份采样，依次为 `100`、`160`、`160`、`12`、`37`。从仓库根目录运行。
