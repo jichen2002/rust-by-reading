@@ -4,6 +4,8 @@
 
 [缓存类型](src/lib.rs) · [命令行](src/main.rs) · [中文导读](GUIDE.md) · [边界测试](tests/cache.rs)
 
+**跨篇阅读**　[错误与短路](../../READING.md#r-errors) · [泛型与关联类型](../../READING.md#r-types) · [知识速查](../../READING.md#lookup)
+
 ## 一次命中改变了谁被淘汰
 
 从仓库根目录运行 `cargo run -q -p lru-cache -- 2 < projects/09-lru-cache/fixtures/routes.txt`。唯一参数是正整数容量。[六条命令](fixtures/routes.txt) 如下。

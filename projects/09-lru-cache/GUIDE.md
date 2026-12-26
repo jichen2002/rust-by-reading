@@ -1,5 +1,7 @@
 ## 跟着一次 GET 看泛型参数如何确定
 
+**相关路线**　[错误与短路][r-errors] · [泛型与关联类型][r-types] · [符号与库速查][lookup]
+
 [入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/src/main.rs) 先从标准输入读入两条路由。`line` 是本轮拥有的 `String`，`split_whitespace` 交出的字段都借自它。下一轮读新的行时，旧的 `line` 就释放了。写入时用 `to_owned` 保存字符串，查询时却直接传 `key: &str`。为什么同一个缓存能接受两种写法？
 
 <a id="capacity"></a>
@@ -15,7 +17,7 @@
 | 对解析结果调用 `.ok()` | `Option<NonZeroUsize>` | 放弃具体错误，所有 `Err` 都变成 `None` |
 | `.and_then(…)` 的结果再调用 `.ok_or_else(…)?` | 成功时取出 `NonZeroUsize` | 给任意来源的 `None` 加上“容量必须是正整数”，从 `main` 提前返回 |
 
-`and_then` 直接采用闭包返回的 `Option`，不会多套一层。对照 [05 保留错误和跳过错误](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#map)，这里丢掉的是失败的具体原因，失败本身仍会阻止启动。
+`and_then` 直接采用闭包返回的 `Option`，不会多套一层。对照 [05 保留错误和跳过错误][p05-collect]，这里丢掉的是失败的具体原因，失败本身仍会阻止启动。
 
 ```rust
 use std::num::NonZeroUsize;
@@ -31,11 +33,15 @@ assert_eq!("2".parse::<NonZeroUsize>().ok().map(NonZeroUsize::get), Some(2));
 
 这里的 `Result::as_ref` 把 `&Result<T, E>` 转成 `Result<&T, &E>`，测试可先通过 `unwrap_err` 取错误引用，比较 `ParseIntError::kind` 返回的错误分类。随后 `ok` 按值消费原结果。成功那行的 `Option::map` 把非零整数交给 `get`，取出底层的 `usize`。命令行代码把非零类型保留到缓存内部，省去后续重复校验。
 
+**接着读**　[10 · 成功但没有输出用 `Ok(None)` 表示][p10-execute] · [22 · 哪些转换需要先检查非零][p22-nonzero]
+
 <a id="bounds"></a>
 
 ### 1　同一个类型，方法可以有不同要求
 
-先在 [库](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/src/lib.rs) 里看两份 `impl`。借用 [04 泛型窗口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#generic) 的读法，`impl<K, V>` 声明两个类型名，`LruCache<K, V>` 把名字代入缓存。命令行的 `LruCache::<String, String>::new(…)` 同时把 K 和 V 选成 `String`。两个位置碰巧用了同一类型，库也允许它们不同。
+`values: HashMap<K, V>` 按键找到值，`order: VecDeque<K>` 单独维护访问顺序。两处都存键，读后面的约束时可以留意第二份键从哪里来。
+
+先在 [库](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/src/lib.rs) 里看两份 `impl`。先沿用 [04 · 泛型窗口][p04-buffer] 的读法，`impl<K, V>` 声明两个类型名，`LruCache<K, V>` 把名字代入缓存。命令行的 `LruCache::<String, String>::new(…)` 同时把 K 和 V 选成 `String`。两个位置碰巧用了同一类型，库也允许它们不同。接下来对照 [04 · 读取器的 trait 约束][p04-generic]，看缓存里哪些操作真的要对键提出要求。
 
 | 所在位置 | 编译器需要知道什么 | 哪一步需要这项能力 |
 |---|---|---|
@@ -60,6 +66,8 @@ assert_eq!(capacity(&large), 3);
 
 `const N: usize` 声明编译时的值参数，`Slots<T, N>` 把类型和值一起传进去。无法直接拿运行时解析的容量去填这个 N。
 
+**接着读**　[12 · 谁选择请求类型，谁决定响应类型][p12-associated] · [14 · 原类型的泛型约束如何带到生成代码][p14-generics]
+
 <a id="borrow"></a><a id="p09-borrow"></a>
 
 ### 2　把 K、V、Q 换成实际类型
@@ -81,6 +89,8 @@ assert_eq!(table.get::<str>(owned.as_str()), Some(&7));
 ```
 
 `put` 内部的 `self.get(&key)` 用的正是第一种形式。标准库为类型提供借为自身的实现。命令行里的查询使用第二种形式，无须为了查表再创建一个 `String`。
+
+**对照阅读**　[08 · 从内存表取值时谁拥有字符串][p08-memory] · [15 · 类型大小已知，单个值也可能是零字节][p15-sized]
 
 <a id="fields"></a>
 
@@ -110,10 +120,28 @@ assert_eq!(keys.next(), Some("cart"));
 
 [集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/tests/cache.rs) 中还有一个容易看漏的引用层次。`c.put("a", 1)` 让 `K` 成为 `&str`，`keys()` 产出的 `&K` 就是 `&&str`。这里在迭代器上调用 `copied()`，每次复制出一个 `&str`，保留原字符串。稍后 `collect` 才消费这条惰性管线，得到可与 `["b", "a"]` 比较的向量。
 
+**接着读**　[10 · 先释放借用守卫，再切换当前目录][p10-walk]
+
 <a id="cost"></a>
 
 ### 4　这套表示的代价
 
 哈希表按通常情形能很快确定命中。定位队列中的旧键却可能比较全部 n 个键，移除中间项也可能搬移其他元素。即便每次比较只花常数时间，命中和覆盖仍可能花 O(n) 时间。命令行还要计算字符串散列。追求常数时间的顺序更新时，可以让表存节点位置，用双向链接维护顺序，那又需要维护节点回收和链接一致性。
 
+**回看**　[04 · 下次清空缓冲区前怎样保存一行][p04-buffer]
+
 核对 [Borrow 的语义约定](https://doc.rust-lang.org/std/borrow/trait.Borrow.html)、[HashMap::get](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.get)、[Iterator::position](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.position)、[VecDeque::remove](https://doc.rust-lang.org/std/collections/struct.VecDeque.html#method.remove) 和 [常量泛型](https://doc.rust-lang.org/reference/items/generics.html#const-generics)。
+
+[lookup]: ../../READING.md#lookup
+[p04-buffer]: ../04-tail/GUIDE.md#buffer
+[p04-generic]: ../04-tail/GUIDE.md#generic
+[p05-collect]: ../05-slowlog/GUIDE.md#collect
+[p08-memory]: ../08-kvserve/GUIDE.md#memory
+[p10-execute]: ../10-treefs/GUIDE.md#execute
+[p10-walk]: ../10-treefs/GUIDE.md#walk
+[p12-associated]: ../12-middleware/GUIDE.md#associated
+[p14-generics]: ../14-derive-builder/GUIDE.md#generics
+[p15-sized]: ../15-mini-vec/GUIDE.md#sized
+[p22-nonzero]: ../22-mini-service/GUIDE.md#nonzero
+[r-errors]: ../../READING.md#r-errors
+[r-types]: ../../READING.md#r-types
