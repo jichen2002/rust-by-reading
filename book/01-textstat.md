@@ -6,4 +6,6 @@
 {{#include ../projects/01-textstat/src/main.rs}}
 ```
 
+{{#include links.md}}
+
 {{#include ../projects/01-textstat/GUIDE.md}}

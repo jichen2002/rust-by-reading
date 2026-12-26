@@ -1,5 +1,7 @@
 ## 跟着 input 读完一次执行
 
+**相关路线**　[借用与所有权][r-values] · [惰性迭代][r-iter] · [错误与短路][r-errors] · [内存与 FFI][r-memory] · [测试与边界][r-tests] · [符号与库速查][lookup]
+
 输入是 `Rust 语言\nHi\n`。暂时把注意力放在一个问题上。程序只读了一次标准输入，为什么还能依次按行、按词统计，最后又知道原文有多少字节？
 
 先找 `fn main()`。它会调用前面定义的 `count`。Rust 允许函数定义出现在调用点之前或之后，读源码时可以按执行顺序跳转。
@@ -18,6 +20,8 @@
 - `//!` 给当前模块写文档。在入口文件顶部，它描述整个二进制 crate，也就是编译成可执行程序的单元。
 - `///` 给紧随其后的函数写文档。`//` 是普通注释。读者能从文档知道函数承诺什么，再从函数体旁的注释看到具体做法。
 - `use std::io::{self, Write};` 可以拆成 `use std::io;` 和 `use std::io::Write;`。`::` 分隔路径，花括号合并共同前缀。这里的 `self` 指 `std::io` 模块本身。`Write` 会在程序最后一行派上用场。
+
+**接着读**　[05 · 用模块树理解 `pub(super)` 的范围][p05-modules]
 
 <a id="input"></a><a id="p01-input"></a>
 
@@ -58,6 +62,8 @@ fn main() -> io::Result<()> {
 
 `match` 本身可以产生值。左边的 `Ok(text)` 是匹配并取出成功值的模式，`=>` 右边写匹配后的动作。失败分支直接退出，只有成功分支的字符串会被赋给 `input`。`assert_eq!` 是断言宏，验证左右两个值相等。后续项目碰到两种不同的错误类型时，还需考虑 `?` 所做的错误转换。
 
+**接着读**　[03 · 数字解析和单位换算分开检查][p03-error] · [18 · 保留原始字节，把文本检查留给后续][p18-input]
+
 <a id="borrow"></a><a id="p01-borrow"></a>
 
 ### 2. 为什么参数是 &str，调用时却写 &input？
@@ -84,6 +90,8 @@ assert_eq!(input.len(), 15);
 `"…"` 是字符串字面量，`'\n'` 是一个 `char` 字符。`split_once` 用第一个换行符切开文本，结果类型为 `Option<(&str, &str)>`。找到时得到 `Some((前半段, 后半段))`，找不到时得到 `None`，此时调用 `unwrap()` 会 panic。这里的固定样本一定含有换行才使用 `unwrap()` 取出元组。处理任意输入时要覆盖没有换行的情况。
 
 **这里为什么看不到生命周期标注？** `fn count(text: &str)` 中的引用仍有生命周期。把省略的参数写出来就是 `fn count<'a>(text: &'a str)`，两种写法的返回类型仍为 `(usize, usize, usize)`。`'a` 给一次借用的有效范围取名。三个数都不含引用，调用者即便在统计后释放原文也能继续用结果。下一篇搜索程序要返回原文中的行切片，才需要重点讨论输出与输入之间的借用关系。
+
+**接着读**　[02 · 命中行仍借用整份原文][p02-borrow]
 
 <a id="iter"></a><a id="p01-iter"></a>
 
@@ -129,6 +137,8 @@ assert_eq!(words, text.split_whitespace().count());
 
 原文里有 4 个 ASCII 字母、1 个空格、2 个各占 3 字节的汉字、2 个换行和另 2 个 ASCII 字母。仅统计这一步有两次线性遍历，第三项长度查询为常数时间。若按行处理超大文件，可以减小内存需求，但需要重新安排缓冲区和错误处理。
 
+**接着读**　[02 · 修改计数器的闭包为什么仍能过滤][p02-fn-traits]
+
 <a id="tuple"></a>
 
 ### 4. 末尾为什么没有分号？三个数又是怎么拆开的？
@@ -151,6 +161,8 @@ assert_eq!((lines, words, bytes), (2, 3, 15));
 
 注意代码块有两层标点。元组后面没有分号，值才能传出内部的块。右花括号之后的分号结束的是外层 `let stats = …;` 语句。
 
+**接着读**　[08 · 从提取器中拆出请求数据][p08-extract] · [19 · 字段借用结束后才能清空槽位][p19-slot]
+
 <a id="output"></a><a id="p01-output"></a>
 
 ### 5. 没写 return，程序怎样报告成败？
@@ -165,6 +177,8 @@ assert_eq!((lines, words, bytes), (2, 3, 15));
 | `writeln!(out, …)` | 在这个目标上得到 `Ok(())` | 得到 `Err(io::Error)` |
 
 实际代码把 `writeln!` 放在 `main` 尾部，没有分号。写入操作得到的 `io::Result<()>` 正好就是入口函数要交给运行时的值。因此输入错误经 `?` 提前返回，写入错误经尾表达式返回，二者都能让程序以失败状态退出。
+
+**接着读**　[03 · `Display` 怎样把时长写给格式化器][p03-display]
 
 <a id="process-test"></a>
 
@@ -192,4 +206,23 @@ assert_eq!((lines, words, bytes), (2, 3, 15));
 
 有一个用例先写入一行合法文本，再追加非法字节 `0xff`。如果程序已经打印了第一行的统计结果，就违反了“完整读入成功后才输出”的约定。这个用例把第一节的 `?` 与最终可观察到的行为连了起来。
 
+**接着读**　[02 · 内容一样，怎么确认切片来自原文][p02-tests] · [05 · 模块内测试能直接构造哪些输入][p05-testing]
+
 **核对依据**　[读取标准输入](https://doc.rust-lang.org/std/io/fn.read_to_string.html) · [String 的解引用转换](https://doc.rust-lang.org/std/string/struct.String.html#deref) · [字符串切片方法](https://doc.rust-lang.org/std/primitive.str.html) · [Iterator::count](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.count) · [io::Result](https://doc.rust-lang.org/std/io/type.Result.html) · [writeln!](https://doc.rust-lang.org/std/macro.writeln.html) · [println!](https://doc.rust-lang.org/std/macro.println.html)
+
+[lookup]: ../../READING.md#lookup
+[p02-borrow]: ../02-minigrep/GUIDE.md#borrow
+[p02-fn-traits]: ../02-minigrep/GUIDE.md#fn-traits
+[p02-tests]: ../02-minigrep/GUIDE.md#tests
+[p03-display]: ../03-spanfmt/GUIDE.md#display
+[p03-error]: ../03-spanfmt/GUIDE.md#error
+[p05-modules]: ../05-slowlog/GUIDE.md#modules
+[p05-testing]: ../05-slowlog/GUIDE.md#testing
+[p08-extract]: ../08-kvserve/GUIDE.md#extract
+[p18-input]: ../18-rust-ffi/GUIDE.md#input
+[p19-slot]: ../19-mini-executor/GUIDE.md#slot
+[r-errors]: ../../READING.md#r-errors
+[r-iter]: ../../READING.md#r-iter
+[r-memory]: ../../READING.md#r-memory
+[r-tests]: ../../READING.md#r-tests
+[r-values]: ../../READING.md#r-values

@@ -4,6 +4,8 @@
 
 [精读 main.rs](src/main.rs) · [中文导读](GUIDE.md) · [样例文件](fixtures/mixed.txt) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[借用与所有权](../../READING.md#r-values) · [惰性迭代](../../READING.md#r-iter) · [错误与短路](../../READING.md#r-errors) · [内存与 FFI](../../READING.md#r-memory) · [测试与边界](../../READING.md#r-tests) · [知识速查](../../READING.md#lookup)
+
 ## 看一次实际输入
 
 在仓库根目录用 Bash、zsh 或其他兼容的 shell 运行以下命令。`printf` 让最后一个换行符也清晰可见。
@@ -55,9 +57,9 @@ cargo run --quiet -p textstat < projects/01-textstat/fixtures/mixed.txt
 
 ## 从哪里开始读
 
-1. 在 [main.rs](src/main.rs) 找到 `main`，沿着 `input` 看输入成功和失败两条路径。
-2. 进入 `count`，观察两个迭代器分别借用了谁，哪个值被 `.count()` 消耗。
-3. 回到 `main`，看元组如何拆成三个变量，写入的结果如何成为进程的返回值。
-4. [中文导读](GUIDE.md) 逐步解释上述语法。[tests/cli.rs](tests/cli.rs) 通过子进程和管道核对输出、诊断和退出状态。
+1. 在 [main.rs](src/main.rs) 找到 `main`，沿着 `input` 看[输入成功和失败两条路径](GUIDE.md#input)。
+2. 进入 `count`，观察[统计函数如何借用输入](GUIDE.md#borrow)，[哪个值被 `.count()` 消耗](GUIDE.md#iter)。
+3. 回到 `main`，看[元组如何拆成三个变量](GUIDE.md#tuple)，[写入的结果如何成为进程的返回值](GUIDE.md#output)。
+4. [中文导读](GUIDE.md) 逐步解释上述语法。[tests/cli.rs](tests/cli.rs) 通过[子进程和管道](GUIDE.md#process-test)核对输出、诊断和退出状态。
 
 在根目录运行 `cargo test -p textstat --locked` 即可复现全部测试。
