@@ -130,6 +130,7 @@ mod tests {
         let second = pool.submit(|| thread::current().id()).unwrap();
         let free = second.recv_timeout(LIMIT).unwrap();
         assert_ne!(busy, free);
+        // 收到第二项的结果后才补交第三项。第一项还在等放行，两条线程的工作依然重叠。
         let third = pool.submit(|| thread::current().id()).unwrap();
         assert_eq!(third.recv_timeout(LIMIT).unwrap(), free);
 

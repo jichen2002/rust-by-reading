@@ -78,7 +78,7 @@ fn usage() -> io::Error {
     )
 }
 
-/// 提交全部文件后才开始等待。返回值区分完成后汇总的退出状态和提前中止的错误。
+/// 本例为简化按序输出，选择先提交全部文件，再按输入顺序等待。返回值区分完成后汇总的退出状态和提前中止的错误。
 fn main() -> io::Result<ExitCode> {
     let mut args = env::args_os().skip(1);
     let (Some(size), Some(query)) = (args.next(), args.next()) else {
