@@ -35,6 +35,35 @@ assert_eq!(borrowed.copied(), owned);
 
 `next(&mut self)` 要修改迭代器内部的进度，因此这里要写 `mut source`。`I::Item` 属于参数类型 `I`，在 `Deltas` 的实现里 `Self::Item` 属于 `Deltas<I>` 自己。两者不必相同。
 
+#### 按值迭代以后，旧的引用怎么还能用？
+
+对照 [04 中借用和取走容器的区别](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#iter)。上例有两处复制，发生的时机和对象不同。
+
+| 表达式 | 复制了什么 | 为什么 |
+|---|---|---|
+| `bytes.into_iter()` | 按值传入整个 `[u64; 2]` 的副本 | `u64` 实现了 `Copy`，因此这个[数组](https://doc.rust-lang.org/std/primitive.array.html)也实现了 `Copy`。原数组仍在，`borrowed` 仍能引用它的首项 |
+| `borrowed.copied()` | 当 `Option` 为 `Some` 时，复制引用指向的一个 `u64` | 这里调用的是 [`Option::copied`](https://doc.rust-lang.org/std/option/enum.Option.html#method.copied)，把 `Option<&u64>` 变成 `Option<u64>`，方便同 `owned` 比较 |
+
+把输入换成拥有字符串的数组。`String` 没有实现 `Copy`，`[String; 2]` 也就不能隐式复制。为了看清先后顺序，下面把 `first` 中的 `next` 直接写在调用处。
+
+```compile_fail,E0505
+let names = [String::from("A"), String::from("B")];
+let borrowed = names.iter().next().unwrap();
+let owned = names.into_iter().next().unwrap(); // E0505，试图移走仍被借用的数组
+assert_eq!(borrowed, "A");
+assert_eq!(owned, "A");
+```
+
+只把读取 `borrowed` 的断言提前。此时借用在移动前就能结束，迭代器可以接管数组，交出第一个 `String`。整个过程不需要克隆字符串。这里用到了 [02 的最后使用点](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use)。
+
+```rust
+let names = [String::from("A"), String::from("B")];
+let borrowed = names.iter().next().unwrap();
+assert_eq!(borrowed, "A");
+let owned = names.into_iter().next().unwrap();
+assert_eq!(owned, "A");
+```
+
 <a id="next"></a>
 
 ### 2. 一次 next 可以从上游取几项？

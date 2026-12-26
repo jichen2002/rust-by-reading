@@ -122,6 +122,8 @@ mod tests {
         assert_eq!(Deltas::new(samples(&b""[..])).count(), 0);
         assert_eq!(Deltas::new(samples(&b"7"[..])).count(), 0);
         let input = [Ok(u64::MAX), Ok(0), Ok(u64::MAX)];
+        // 即使三项都是 Ok，元素的类型仍是 io::Result<u64>。io::Error 不能 Copy，
+        // 所以这次按值迭代会移走整个数组，与导读中的 [u64; 2] 不同。
         let changes = Deltas::new(input.into_iter())
             .collect::<io::Result<Vec<_>>>()
             .unwrap();
