@@ -2,6 +2,8 @@
 
 如何只在轮询期间切换上下文？宏如何为异步调用加上追踪？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/23-mini-tracing)
 
+{{#include links.md}}
+
 {{#include ../projects/23-mini-tracing/GUIDE.md}}
 
 ## 对照完整源码

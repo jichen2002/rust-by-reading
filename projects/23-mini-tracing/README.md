@@ -4,6 +4,8 @@
 
 [导读](GUIDE.md) · [样例程序](src/main.rs) · [上下文和 Future](src/lib.rs) · [两种过程宏](macros/src/lib.rs) · [任务交错测试](tests/context.rs) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[守卫与析构](../../READING.md#r-guards) · [宏展开](../../READING.md#r-macros) · [任务与所有权](../../READING.md#r-tasks) · [取消与回执](../../READING.md#r-cancel) · [跨任务追踪](../../READING.md#r-trace) · [知识速查](../../READING.md#lookup)
+
 ## 看看子任务继承了谁
 
 在仓库根目录运行。输入[样本](fixtures/requests.txt)为两行 `青山` 和 `blue sky`。

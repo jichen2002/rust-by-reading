@@ -1,5 +1,7 @@
 ## 为什么 handle 结束时，路径里没有 measure？
 
+**相关路线**　[守卫与析构][r-guards] · [宏展开][r-macros] · [任务与所有权][r-tasks] · [取消与回执][r-cancel] · [跨任务追踪][r-trace] · [符号与库速查][lookup]
+
 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/src/main.rs) 中 `handle` 启动 `measure`，等待子任务结束后再记录 `end`。样本里的第一份报告包含三次观察。
 
 | 读取位置 | 期望看到的路径 | 路径从哪里来 |
@@ -38,7 +40,7 @@ std::thread::spawn(|| {
 assert_eq!(CURRENT.with(|slot| *slot.borrow()), Some(7));
 ```
 
-`slot.borrow()` 取得共享借用守卫。这里 `*slot.borrow()` 可以复制出整个 `Option<u32>`。实际的 `Span` 没有实现 `Copy`。要把当前值交给调用者，同时保留槽位里的值，本例会克隆 `Option<Span>`。回到 [10 的运行时借用检查](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow)，只要旧的共享借用仍在，`replace` 所需的独占访问就无法成立。
+`slot.borrow()` 取得共享借用守卫。这里 `*slot.borrow()` 可以复制出整个 `Option<u32>`。实际的 `Span` 没有实现 `Copy`。要把当前值交给调用者，同时保留槽位里的值，本例会克隆 `Option<Span>`。回到 [10 的运行时借用检查][p10-borrow]，只要旧的共享借用仍在，`replace` 所需的独占访问就无法成立。
 
 `RefCell<Option<Span>>` 可以拆成三层。
 
@@ -46,7 +48,7 @@ assert_eq!(CURRENT.with(|slot| *slot.borrow()), Some(7));
 - `Option<Span>` 区分有当前路径与 `None`。未绑定的独立任务也可以合法运行。
 - `RefCell` 允许通过共享引用更新槽位，运行时检查借用冲突。`CURRENT.with(|slot| …)` 借给闭包当前线程的槽位。`slot.borrow().clone()` 克隆内部的 `Option<Span>`，闭包返回时短借用就结束。
 
-`Span::enter` 通过 `slot.replace(Some(self.clone()))` 安装新值并取回旧值，交给 `Restore`。`impl Drop for Restore` 在守卫离开作用域时用旧值替换回去。`drop(&mut self)` 只能可变借用守卫，`self.0.take()` 将旧 `Option` 取走，在原位留下 `None`。
+`Span::enter` 通过 `slot.replace(Some(self.clone()))` 安装新值并取回旧值，交给 `Restore`。`impl Drop for Restore` 在守卫离开作用域时用旧值替换回去。`drop(&mut self)` 只能可变借用守卫，`self.0.take()` 将旧 `Option` 取走，在原位留下 `None`。对照 [16 · 归还借出的对象][p16-drop]，两处都用 `take` 从可变借用中取走值，这里取回的是进入前的路径。
 
 这段独立的标准库示例可以只读恢复顺序。`_guard` 是有名字的绑定，活到作用域结束。若写成 `let _ = …`，临时守卫会在语句结束时就被丢弃。
 
@@ -92,6 +94,8 @@ async move {
 
 `Pending` 返回时已经恢复槽位，所以此后取消并丢弃 Future 也不会遗留它的上下文。若轮询发生 panic 并展开调用栈，守卫同样会析构。进程直接中止时没有这项保证。这个简化实现只在轮询期间安装跨度，内部 Future 的析构函数没有额外的进入逻辑。
 
+**回看**　[19 · 单线程执行器能借哪些局部数据][p19-local] · [19 · 固定 Future 后怎样逐轮借给 `poll`][p19-pin] · [21 · 空闲线程从哪里取下一份工作][p21-steal] · [22 · 排队算不算超时，许可何时归还][p22-order]
+
 <a id="migration"></a>
 
 #### 如果下一次轮询换了一条线程呢？
@@ -103,7 +107,9 @@ async move {
 | A | `worker-a` | `request` | `Pending` | `worker-a` |
 | B | `worker-b` | `request` | `Ready(())` | `worker-b` |
 
-能跨线程转交的是满足 `Send` 的任务。`move` 闭包带走了 `task`，包括保存请求身份的 `Span` 和指向状态机的 `Pin<Box<…>>`。被固定的状态机仍在同一个堆地址。每轮临时创建的恢复守卫已经在原线程析构。对照 [21 的工作窃取](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/GUIDE.md#steal)，这里把执行器可能做的线程切换固定下来，便于逐步观察。
+能跨线程转交的是满足 `Send` 的任务。`move` 闭包带走了 `task`，包括保存请求身份的 `Span` 和指向状态机的 `Pin<Box<…>>`。被固定的状态机仍在同一个堆地址。每轮临时创建的恢复守卫已经在原线程析构。对照 [21 的工作窃取][p21-steal]，这里把执行器可能做的线程切换固定下来，便于逐步观察。
+
+**回看**　[21 · 哪些任务可以跨工作线程调度][p21-future]
 
 <a id="propagation"></a>
 
@@ -123,9 +129,13 @@ async move {
 
 `yield_now` 提供一次让出机会，不保证哪条任务接下来运行。[tests/context.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/tests/context.rs) 刻意使用 `Barrier::new(2)`，让两条 Tokio 任务都到达屏障后才允许继续。每条任务还各自提交一条未绑定和一条绑定过的子任务，检查第一条得到 `None`，第二条保留原路径。
 
+**回看**　[07 · `async move` 怎样把环境交给任务][p07-tasks]
+
 <a id="nested-result"></a>
 
 `main` 按输入顺序保存句柄。`task.await` 产生 `Result<io::Result<[String; 3]>, JoinError>`。`map_err(io::Error::other)` 转换外层任务错误，第一个 `?` 取出内层结果，第二个 `?` 取出三行报告。它们都成功后才开始写标准输出。所以真实执行可以交错，输出仍然按请求分组。
+
+**回看**　[22 · 拆开超时和业务失败两层 `Result`][p22-layers]
 
 <a id="join"></a>
 
@@ -140,7 +150,9 @@ async move {
 
 例如一方在到达屏障前 panic，另一方就等不到它了。提前返回能让测试报告错误。要主动请求取消一个仍在运行的任务，需要保留句柄并调用 `abort()` 等方法。运行时关闭时，未完成的异步任务仍可能被取消。
 
-`try_join_error_leaves_the_other_task_running` 用两条 [`oneshot` 通道](https://docs.rs/tokio/latest/tokio/sync/oneshot/index.html) 固定先后次序。第一个任务被显式取消。第二个任务要等到 `try_join!` 返回错误后才会收到放行消息，它还能通过另一条通道回复“完成”。对照 [22 的 `join!` 与 `JoinSet`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/GUIDE.md#tasks)，判断取消行为前，先看传给宏的是哪种 Future，以及任务由谁持有。
+`try_join_error_leaves_the_other_task_running` 用两条 [`oneshot` 通道](https://docs.rs/tokio/latest/tokio/sync/oneshot/index.html) 固定先后次序。第一个任务被显式取消。第二个任务要等到 `try_join!` 返回错误后才会收到放行消息，它还能通过另一条通道回复“完成”。对照 [22 的 `join!` 与 `JoinSet`][p22-tasks]，判断取消行为前，先看传给宏的是哪种 Future，以及任务由谁持有。
+
+**回看**　[07 · 取消等待和中断探测的区别][p07-cancel] · [22 · 区分业务超时与任务取消][p22-join-error]
 
 <a id="attribute"></a>
 
@@ -180,6 +192,8 @@ async fn sample() -> String {
 
 宏使用 `::mini_tracing` 绝对路径。库中 `extern crate self as mini_tracing;` 让这个绝对路径在库本身的测试里也能解析。如果下游修改依赖名，还需显式保留同名路径。本例聚焦安全的普通异步函数，没有处理任意依赖改名或所有属性组合。
 
+**回看**　[14 · 从词法单元识别结构体和字段][p14-tokens]
+
 <a id="function-macro"></a>
 
 ### 5　函数式过程宏只替换一个表达式
@@ -188,7 +202,7 @@ async fn sample() -> String {
 
 `quote!(#value)` 把处理后的字符串生成为字面量。路径中的固定前缀无需运行时再校验。`span_name!("bad/name")` 会在编译期间失败，运行中拼出的编号则由样例程序负责。主库的两个 `compile_fail` 文档测试分别检查非法名称和把属性放到同步函数上的错误。
 
-回看 [13 的宏匹配与展开](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/GUIDE.md#expand) 和 [14 的派生宏入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/GUIDE.md#tokens)，从输入和输出区分这四种写法。
+回看 [13 的声明宏展开][p13-expand] 和 [14 的派生宏入口][p14-tokens]，从输入和输出区分这四种写法。
 
 | 形式 | 输入与输出 |
 |---|---|
@@ -202,3 +216,24 @@ async fn sample() -> String {
 - 标准库的 [thread_local!](https://doc.rust-lang.org/std/macro.thread_local.html)、[RefCell::replace](https://doc.rust-lang.org/std/cell/struct.RefCell.html#method.replace)、[Drop](https://doc.rust-lang.org/std/ops/trait.Drop.html)、[Pin](https://doc.rust-lang.org/std/pin/)。
 - [Tokio spawn](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html)、[Barrier](https://docs.rs/tokio/latest/tokio/sync/struct.Barrier.html)、[try_join!](https://docs.rs/tokio/latest/tokio/macro.try_join.html)、[JoinHandle](https://docs.rs/tokio/latest/tokio/task/struct.JoinHandle.html) 和真实追踪库的 [Instrument](https://docs.rs/tracing/latest/tracing/trait.Instrument.html)。
 - [Rust Reference 过程宏](https://doc.rust-lang.org/reference/procedural-macros.html)、[syn::ItemFn](https://docs.rs/syn/2/syn/struct.ItemFn.html)、[quote 插值](https://docs.rs/quote/1/quote/macro.quote.html)。
+
+[lookup]: ../../READING.md#lookup
+[p07-cancel]: ../07-httpcheck/GUIDE.md#cancel
+[p07-tasks]: ../07-httpcheck/GUIDE.md#tasks
+[p10-borrow]: ../10-treefs/GUIDE.md#borrow
+[p13-expand]: ../13-logmacro/GUIDE.md#expand
+[p14-tokens]: ../14-derive-builder/GUIDE.md#tokens
+[p16-drop]: ../16-object-pool/GUIDE.md#drop
+[p19-local]: ../19-mini-executor/GUIDE.md#local
+[p19-pin]: ../19-mini-executor/GUIDE.md#pin
+[p21-future]: ../21-mini-runtime/GUIDE.md#future
+[p21-steal]: ../21-mini-runtime/GUIDE.md#steal
+[p22-join-error]: ../22-mini-service/GUIDE.md#join-error
+[p22-layers]: ../22-mini-service/GUIDE.md#layers
+[p22-order]: ../22-mini-service/GUIDE.md#order
+[p22-tasks]: ../22-mini-service/GUIDE.md#tasks
+[r-cancel]: ../../READING.md#r-cancel
+[r-guards]: ../../READING.md#r-guards
+[r-macros]: ../../READING.md#r-macros
+[r-tasks]: ../../READING.md#r-tasks
+[r-trace]: ../../READING.md#r-trace
