@@ -19,6 +19,7 @@ members = [
     "projects/15-mini-vec",
     "projects/16-object-pool",
     "projects/17-bounded-queue",
+    "projects/18-rust-ffi",
 ]
 resolver = "3"
 

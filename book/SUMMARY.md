@@ -20,3 +20,4 @@
 - [mini-vec · 管理一段连续内存](15-mini-vec.md)
 - [object-pool · 借出对象，离开时归还](16-object-pool.md)
 - [bounded-queue · 有界队列怎样协调生产与消费](17-bounded-queue.md)
+- [rust-ffi · 跨过 Rust 和 C 的边界](18-rust-ffi.md)

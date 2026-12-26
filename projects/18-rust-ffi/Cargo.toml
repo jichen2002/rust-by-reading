@@ -1,0 +1,9 @@
+[package]
+name = "rust-ffi"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+# cc 在构建阶段调用平台的 C 编译器，将适配代码打包为静态库。
+cc = "1"
