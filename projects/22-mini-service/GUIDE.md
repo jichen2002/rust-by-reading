@@ -1,0 +1,168 @@
+## 一件苹果的报价经过了哪些类型？
+
+先看 [catalog.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 中的 `Catalog::call`。它按请求延时，查苹果和梨的价格，再返回件数和总价。它没有决定并发上限、请求期限或输出格式。调用方为什么能把一套新的规则包在它外面，最后仍然只调用一次 `service.call(request).await`？
+
+<a id="service"></a>
+
+### 1　异步 trait 的调用者需要哪些保证？
+
+[service.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/service.rs) 定义了本项目的服务接口。先把格式压到几行，观察返回位置的约束。
+
+```text
+trait Service<Request>: Sync {
+    type Response;
+    type Error;
+    fn call(&self, request: Request)
+        -> impl Future<Output = Result<Self::Response, Self::Error>> + Send;
+}
+```
+
+`Request` 是 trait 的类型参数。一个服务理论上可以为不同请求类型分别实现这个 trait。选定一组实现后，关联类型 `Response` 和 `Error` 就确定了。对 `impl Service<Request> for Catalog`，这两个名字分别指向 `Quote` 和 `Missing`。
+
+`call` 直接返回一个实现了 `Future` 的值。把 `Catalog` 代入，等待它完成才得到 `Result<Quote, Missing>`。实现里写 `async fn call(&self, request: Request) -> Result<Quote, Missing>` 就能满足这个签名，编译器还会检查该异步函数生成的 Future 是否为 `Send`。
+
+为什么不在 trait 里也直接写 `async fn`？下面的原生异步方法本身合法。问题出在调用者试图仅凭 `S: Local` 就证明返回的 Future 可以跨线程移动。
+
+```compile_fail,E0277
+trait Local {
+    async fn call(&self) -> u32;
+}
+
+fn require_send<T: Send>(_: T) {}
+
+fn submit<S: Local>(service: &S) {
+    require_send(service.call());
+}
+```
+
+`async fn` 声明给出了等待后的结果类型，没有给所有实现的 Future 加上 `Send`。即使把 `Local` 本身限制为 `Sync`，某个实现仍可能在方法内部把不能跨线程移动的局部变量保留到暂停点之后。这里通过 `fn ... -> impl Future<...> + Send` 把要求直接写进调用契约。
+
+实际程序的 `JoinSet::spawn` 要求提交的异步块满足 `Send + 'static`。哪怕选择单线程 Tokio 运行时，方法签名也没有改变。三处容易读混的约束分别作用在不同对象上。
+
+| 约束 | 为什么需要 |
+|---|---|
+| `Service<Request>: Sync` | `call` 借用 `&self`。共享引用 `&S` 要能跨线程移动，需要 `S: Sync` |
+| `R: Send` | 中间件生成的 Future 会拥有请求，例如持有它等待许可 |
+| `impl Future<...> + Send` | 内层请求的 Future 在等待时保存在外层任务里，外层也要能够移动 |
+
+这里没有要求每次 `call` 的 Future 都是 `'static`。任务自己拥有 `Arc`，在任务内部借它创建 Future，再等到借用结束。与第 07 篇相同，外层任务拥有所需数据，内层调用可以短暂借用。
+
+<a id="layers"></a>
+
+### 2　把三层泛型从里向外代入
+
+`quotes()` 返回 `impl Service<Request, Response = String, Error = Timed<Missing>>`。尖括号里第一个位置选择请求类型，两个等号固定关联类型。编译器知道它的具体结构，调用者只需使用声明承诺的接口。这种静态分发不需要把每次调用装箱，也不能把两个不同的具体服务随意放在同一个返回 `impl Service` 的函数的不同分支里。
+
+| 组合到这里 | 成功类型 | 错误类型 | 新增行为 |
+|---|---|---|---|
+| `Catalog` | `Quote` | `Missing` | 等待并计算金额 |
+| `Deadline<Catalog>` | `Quote` | `Timed<Missing>` | 为超时增加独立错误分支 |
+| `Limit<Deadline<Catalog>>` | `Quote` | `Timed<Missing>` | 共享许可，限制同时执行的报价数 |
+| `MapResponse<Limit<Deadline<Catalog>>, F>` | `String` | `Timed<Missing>` | 仅转换成功结果 |
+
+读 `impl<R, S, F, Out> Service<R> for MapResponse<S, F>` 时，先看最右边。这个结构体只保存内层服务 `S` 和转换器 `F`。`R` 由调用方发来的请求确定，`Out` 由 `F: Fn(S::Response) -> Out + Sync` 确定。`Sync` 约束的是转换器 `F`。多个请求都要共享它，所以选择能够通过共享借用反复调用的 `Fn`。
+
+`self.inner.call(request).await.map(&self.map)` 的接收者是 `Result`。若结果是 `Ok(quote)`，`map` 立刻通过借来的转换器把它变成 `Ok(String)`。若结果是 `Err(error)`，原错误直接透传。这里不需要额外的异步任务，也没有迭代器式的延迟消费。
+
+再拆开 `Deadline` 内的等待结果。`tokio::time::timeout` 自己可能失败，内部服务也可能失败，两者组成 `Result<Result<Quote, Missing>, Elapsed>`。
+
+| 等待结果 | 展平后 |
+|---|---|
+| `Ok(Ok(quote))` | `Ok(quote)` |
+| `Ok(Err(Missing))` | `Err(Timed::Inner(Missing))` |
+| `Err(elapsed)` | `Err(Timed::Timeout)` |
+
+`reply.map_err(Timed::Inner)` 把枚举变体构造函数用作错误转换器。它只改内层失败，不触碰报价。计时器错误则由外层 `match` 处理，本项目只保留超时分类。
+
+<a id="order"></a>
+
+### 3　排队的七十毫秒算不算超时？
+
+看测试 `layer_order_decides_whether_waiting_counts`。两个请求同时到达，各需要约 70 毫秒，只有一张许可，每笔预算 100 毫秒。用 `#[tokio::test(start_paused = true)]` 暂停 Tokio 时间后，运行时在没有其他可执行工作时可以自动前进到计时器就绪的时刻。
+
+| 近似时刻 | `Limit<Deadline<Delay>>` | `Deadline<Limit<Delay>>` |
+|---|---|---|
+| 0 ms | 获准者开始计时，另一笔只等许可 | 两笔同时开始计时，其中一笔等许可 |
+| 70 ms | 首笔完成，第二笔刚开始使用自己的预算 | 首笔完成，第二笔只剩约 30 毫秒 |
+| 100 ms | 第二笔还可以继续 | 第二笔超时 |
+| 140 ms | 两笔均已成功 | 第二笔的等待已经结束 |
+
+`Limit::call` 中的 `let _permit = self.slots.acquire().await...;` 把许可绑定到局部变量。下划线前缀表示不在后文显式读取这个名字，许可仍然存在。换成 `let _ = ...;` 就没有绑定，语句一结束许可就被释放，限制会失效。
+
+正常返回、业务出错或外层超时丢弃等待中的 Future 时，许可守卫都会随作用域结束而归还。这与第 16 篇的对象池相同。计时器不能抢占一段长期不让出执行权的同步计算，也不能撤销一个外部系统已完成的操作。本例只等待计时器和查价，无需回滚业务状态。
+
+<a id="gat"></a>
+
+### 4　若响应要借用价目表，普通关联类型还够用吗？
+
+`Catalog` 返回的 `Quote` 只有两个整数。一次实现指定 `type Response = Quote`，每次请求都能返回这种独立值。若把需求换成“借出价目表里的商品名”，结果的有效期就要依赖**本次**对价目表的借用。
+
+下面是一个独立的小例子，先把异步调度拿掉，只关注返回的类型。`type Reply<'a>` 是泛型关联类型，通常简称 GAT。
+
+```rust
+trait Names {
+    type Reply<'a> where Self: 'a;
+
+    fn first<'a>(&'a self) -> Option<Self::Reply<'a>>;
+}
+
+struct Catalog(Vec<String>);
+
+impl Names for Catalog {
+    type Reply<'a> = &'a str where Self: 'a;
+
+    fn first<'a>(&'a self) -> Option<Self::Reply<'a>> {
+        self.0.first().map(String::as_str)
+    }
+}
+
+let mut catalog = Catalog(vec!["apple".to_owned()]);
+let first = catalog.first().unwrap();
+assert_eq!(first, "apple");
+catalog.0.clear();
+assert_eq!(catalog.first(), None);
+```
+
+`Reply` 现在需要传入生命周期才能成为一个具体类型。`first<'a>(&'a self)` 根据这一次借用选出 `Self::Reply<'a>`，在该实现里就是 `&'a str`。`where Self: 'a` 要求实现者的类型在这段借用中有效。它不会延长价目表的寿命，也没有要求价目表存活到进程退出。
+
+原程序的任务需要把结果带回 `JoinSet`。用拥有数据的 `String` 可以独立于价目表存活，避免把任务内部的局部借用送到外部。是否需要 GAT，取决于结果类型是否需要随借用改变。
+
+<a id="dyn"></a>
+
+### 5　如果运行时才能决定走哪条报价路径呢？
+
+现在同一件商品有两种展示方式。常规服务要显示件数和金额，简版服务只需要金额，而且少一层并发限制。打开 [catalog.rs 的对照测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs)，沿着 `two_service_types_can_share_one_list` 读。对同一行 `apple 2 20`，它们分别返回 `OK 2 件 600 分` 和 `600 分`。
+
+这两个值拥有不同的中间件类型。能否沿用 [12 的动态分发](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/GUIDE.md#dispatch)，把它们装进同一个列表？即使指定完所有关联类型，原接口的 `call` 仍返回 `impl Future`。不同实现可以生成不同形状的状态机。这个方法不能通过 `dyn Service` 调用，编译器会拒绝下面的简化写法。
+
+```compile_fail,E0038
+trait Service {
+    fn call(&self) -> impl std::future::Future<Output = String> + Send;
+}
+fn choose(_: &dyn Service) {}
+```
+
+测试中增加了一个适配接口 `DynQuotes`。它有两处动态分发，分别解决两个问题。
+
+| 读到这里 | 具体类型藏在哪里 | 何时调用 |
+|---|---|---|
+| `&dyn DynQuotes` | 借来的服务引用背后，可以是常规服务或简版服务 | `quote(request)` 按当前服务选择实现 |
+| `Pin<Box<dyn Future<Output = Result<String, Timed<Missing>>> + Send + 'a>>` | 统一的指针背后，可以是任一实现创建的 Future | `.await` 驱动它时，按当前 Future 选择 `poll` |
+
+`type Reply<'a> = …` 给第二行的长类型取了别名。`fn quote(&self, request: Request) -> Reply<'_>` 中，唯一输入引用是 `&self`，所以可以展开成 `fn quote<'a>(&'a self, request: Request) -> Reply<'a>`。这里 `request` 已经按值移入，Future 仍然可以借用服务。若从别名里的 `dyn Future` 去掉 `+ 'a`，并移除别名的生命周期参数，在这个类型定义里对象的生命周期约束会默认成 `'static`，便无法普遍容纳借用局部服务的 Future。
+
+`impl<S> DynQuotes for S where S: Service<…>` 一次适配所有满足约束的服务。`Box::pin` 把本次调用的状态机放进堆分配并固定它的位置，随后返回值被转换为统一的指针类型。列表只借用已有服务。每次调用要承担装箱和间接调用的代价，因此命令行主路径在组合已知时保留了泛型写法。
+
+<a id="tasks"></a>
+
+### 6　最后看任务在哪里创建和回收
+
+`quote_batch` 先调用 `collect::<Result<_, _>>()?`。外层 `Result` 收集每行的验证结果，遇到首个错误停止。成功时由左边的 `Vec<_>` 推断出 `Vec<Request>`，然后才会提交任务。`Request` 拥有商品名，方便进入 `async move`。
+
+每个任务通过 `Arc::clone` 指向同一份已组装服务。若在循环里为每笔请求调用 `quotes()`，每个任务都会拥有独立信号量，无法限制整批处理的并发数。这里限制内层调用数，仍会为每行创建一个任务，和第 07 篇在提交前检查集合长度的方案有不同的内存代价。
+
+`join_next().await` 先拿到任意完成的任务，再按 `index` 填回结果向量。应用层的未知商品与超时都已成为一行文字，任务本身发生 panic 才会走 `JoinError` 一类的错误路径。最后 `rows.concat()` 把已排序的行组装为一次输出。
+
+### 核对依据
+
+[trait 中的异步方法与 Send](https://blog.rust-lang.org/2023/12/21/async-fn-rpit-in-traits/) · [关联类型与 GAT](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types) · [Sync](https://doc.rust-lang.org/std/marker/trait.Sync.html) · [Semaphore::acquire](https://docs.rs/tokio/latest/tokio/sync/struct.Semaphore.html#method.acquire) · [timeout](https://docs.rs/tokio/latest/tokio/time/fn.timeout.html) · [Tokio 测试时间](https://docs.rs/tokio/latest/tokio/time/fn.pause.html) · [trait 的动态分发条件](https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility) · [trait 对象的默认生命周期](https://doc.rust-lang.org/reference/lifetime-elision.html#default-trait-object-lifetimes)

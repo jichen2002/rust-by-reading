@@ -27,3 +27,4 @@
 - [mini-executor · 从唤醒到下一次轮询](19-mini-executor.md)
 - [mini-reactor · 等待套接字就绪](20-mini-reactor.md)
 - [mini-runtime · 让工作线程共享任务](21-mini-runtime.md)
+- [mini-service · 跨过 await 的中间件](22-mini-service.md)

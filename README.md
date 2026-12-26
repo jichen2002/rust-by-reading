@@ -39,6 +39,7 @@
 | [19 · mini-executor](projects/19-mini-executor/) | 单线程执行器 | [导读](projects/19-mini-executor/GUIDE.md) · [源码](projects/19-mini-executor/src/) | [Future](projects/19-mini-executor/GUIDE.md#yield-once) · [Pin](projects/19-mini-executor/GUIDE.md#pin) · [Waker](projects/19-mini-executor/GUIDE.md#wake) · [调度](projects/19-mini-executor/GUIDE.md#local) |
 | [20 · mini-reactor](projects/20-mini-reactor/) | 基于 mio 的回显服务 | [导读](projects/20-mini-reactor/GUIDE.md) · [源码](projects/20-mini-reactor/src/) | [mio](projects/20-mini-reactor/GUIDE.md#reactor) · [部分读写](projects/20-mini-reactor/GUIDE.md#partial) · [唤醒](projects/20-mini-reactor/GUIDE.md#waker) · [公平性](projects/20-mini-reactor/GUIDE.md#budget) |
 | [21 · mini-runtime](projects/21-mini-runtime/) | 多线程异步运行时 | [导读](projects/21-mini-runtime/GUIDE.md) · [源码](projects/21-mini-runtime/src/) | [任务](projects/21-mini-runtime/GUIDE.md#future) · [轮询](projects/21-mini-runtime/GUIDE.md#poll) · [唤醒](projects/21-mini-runtime/GUIDE.md#wake) · [工作窃取](projects/21-mini-runtime/GUIDE.md#steal) · [回收](projects/21-mini-runtime/GUIDE.md#shutdown) |
+| [22 · mini-service](projects/22-mini-service/) | 异步服务抽象 | [导读](projects/22-mini-service/GUIDE.md) · [源码](projects/22-mini-service/src/) | [异步 trait](projects/22-mini-service/GUIDE.md#service) · [组合](projects/22-mini-service/GUIDE.md#layers) · [GAT](projects/22-mini-service/GUIDE.md#gat) · [动态分发](projects/22-mini-service/GUIDE.md#dyn) · [任务边界](projects/22-mini-service/GUIDE.md#tasks) |
 
 ## 从一个问题开始
 

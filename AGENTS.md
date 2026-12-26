@@ -69,6 +69,7 @@
 | 19 · mini-executor | 谁负责轮询 Future，`Pending` 之后又是谁把任务送回队列？ |
 | 20 · mini-reactor | 操作返回 WouldBlock 时如何等待就绪事件并唤醒 Future？ |
 | 21 · mini-runtime | 如何窃取任务、防止重入、避免丢失唤醒并完成关闭？ |
+| 22 · mini-service | 处理函数返回的 Future 可以借谁？泛型和动态分发如何表达这种关系？ |
 
 带生命周期的签名要说明借用之间的关系与省略规则。`'a` 不会延长对象寿命，`T: 'static` 也不要求值实际存活到进程退出。只有当场景需要时，才补充 `for<'a>`、`?Sized`、常量泛型和完全限定语法等旁注。
 

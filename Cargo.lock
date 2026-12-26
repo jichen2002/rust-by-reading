@@ -640,6 +640,13 @@ name = "mini-runtime"
 version = "0.1.0"
 
 [[package]]
+name = "mini-service"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "mini-vec"
 version = "0.1.0"
 

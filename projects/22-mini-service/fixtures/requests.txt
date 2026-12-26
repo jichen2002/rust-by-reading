@@ -1,0 +1,4 @@
+apple 2 20
+orange 1 5
+pear 3 60000
+pear 1 10

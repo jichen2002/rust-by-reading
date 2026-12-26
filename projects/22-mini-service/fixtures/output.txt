@@ -1,0 +1,4 @@
+apple	OK 2 件 600 分
+orange	MISSING
+pear	TIMEOUT
+pear	OK 1 件 450 分
