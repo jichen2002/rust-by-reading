@@ -1,0 +1,13 @@
+[package]
+name = "slowlog"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# clap 负责参数、子命令、用法和帮助。derive 功能让结构体和枚举能声明这些规则。
+clap = { version = "4", features = ["derive"] }
+# serde 定义数据与格式之间的转换接口。derive 为 Record 生成读写两种实现。
+serde = { version = "1", features = ["derive"] }
+# 具体格式选 JSON。每次只解析一条日志，文件的分行由标准库完成。
+serde_json = "1"

@@ -1,0 +1,3 @@
+{"id":"a1","route":"/login","elapsed_ms":24}
+{"id":"b2","route":"/search","elapsed_ms":"870"}
+{"id":"c3","route":"/login","elapsed_ms":312}

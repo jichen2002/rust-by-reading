@@ -4,3 +4,4 @@
 - [minigrep · 同一份日志，三种搜索写法](02-minigrep.md)
 - [spanfmt · 让时长接入 parse 与 Display](03-spanfmt.md)
 - [tail · 用泛型窗口保留最后 N 行](04-tail.md)
+- [slowlog · 从 JSON 日志找出最慢请求](05-slowlog.md)

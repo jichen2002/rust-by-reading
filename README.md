@@ -25,19 +25,19 @@ cargo run --quiet -p textstat < projects/01-textstat/fixtures/mixed.txt
 cargo test --workspace --locked
 ```
 
-仓库使用 Cargo workspace。每个项目在 `projects/` 下有自己的 `Cargo.toml` 和入口。上面的 `-p textstat` 选择要运行的包。第一篇仅依赖标准库。
+仓库使用 Cargo workspace。每个项目在 `projects/` 下有自己的 `Cargo.toml` 和入口。上面的 `-p textstat` 选择要运行的包。01–04 和 06 只依赖标准库。05 引入 clap、serde 和 serde_json。首次编译含第三方依赖的包时，Cargo 会按仓库中的 `Cargo.lock` 下载依赖。
 
-安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后可运行 `mdbook build`，用浏览器打开 `target/book/index.html`，在同一页查看完整程序和讲解。`mdbook test` 会检查书中的 Rust 示例。
+安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后可运行 `mdbook build`，用浏览器打开 `target/book/index.html`，在同一页对照源码与讲解。`mdbook test` 检查能独立编译的 Rust 示例。依赖同包其他模块或外部 crate 的完整源码由 Cargo 在工作区内编译测试。
 
 ## 阅读路线与概念索引
 
 | 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
 |---|---|---|---|
-| [01 · textstat](projects/01-textstat/) | 同一份文本，三项统计 | [导读](projects/01-textstat/GUIDE.md) · [源码](projects/01-textstat/src/) | 表达式、借用、迭代器与 `?` |
+| [01 · textstat](projects/01-textstat/) | 同一份文本，三项统计 | [导读](projects/01-textstat/GUIDE.md) · [源码](projects/01-textstat/src/) | [借用](projects/01-textstat/GUIDE.md#borrow) · [迭代器](projects/01-textstat/GUIDE.md#iter) · [表达式与解构](projects/01-textstat/GUIDE.md#tuple) |
 | [02 · minigrep](projects/02-minigrep/) | `loop`、`iter`、`lazy` 三种行搜索 | [导读](projects/02-minigrep/GUIDE.md) · [源码](projects/02-minigrep/src/) | [生命周期](projects/02-minigrep/GUIDE.md#borrow) · [闭包与 `&&str`](projects/02-minigrep/GUIDE.md#filter) · [惰性求值](projects/02-minigrep/GUIDE.md#lazy) · [作用域正反例](projects/02-minigrep/GUIDE.md#scope) |
 | [03 · spanfmt](projects/03-spanfmt/) | `90s` 规范化为 `1m 30s` | [导读](projects/03-spanfmt/GUIDE.md) · [源码](projects/03-spanfmt/src/) | [trait 与关联类型](projects/03-spanfmt/GUIDE.md#parse) · [穷尽匹配](projects/03-spanfmt/GUIDE.md#error) · [格式化](projects/03-spanfmt/GUIDE.md#display) |
 | [04 · tail](projects/04-tail/) | 从文件或管道保留末尾 N 行 | [导读](projects/04-tail/GUIDE.md) · [源码](projects/04-tail/src/) | [泛型与 where](projects/04-tail/GUIDE.md#generic) · [复用缓冲区](projects/04-tail/GUIDE.md#buffer) · [三种遍历](projects/04-tail/GUIDE.md#iter) |
-| 05 · slowlog | 按路由查询最慢请求 | 规划中 | |
+| [05 · slowlog](projects/05-slowlog/) | 按路由查询最慢请求 | [导读](projects/05-slowlog/GUIDE.md) · [源码](projects/05-slowlog/src/) | [派生宏](projects/05-slowlog/GUIDE.md#derive) · [错误传播](projects/05-slowlog/GUIDE.md#map) · [查询](projects/05-slowlog/GUIDE.md#query) · [函数式组合](projects/05-slowlog/GUIDE.md#fold) |
 | 06 · pargrep | 用固定数量的线程搜索多个文件 | 规划中 | |
 | 07 · httpcheck | 并发检查 HTTP 服务 | 规划中 | |
 | 08 · kvserve | 提供可恢复的 HTTP 键值存储 | 规划中 | |

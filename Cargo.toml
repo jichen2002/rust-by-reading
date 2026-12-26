@@ -5,6 +5,7 @@ members = [
     "projects/02-minigrep",
     "projects/03-spanfmt",
     "projects/04-tail",
+    "projects/05-slowlog",
 ]
 resolver = "3"
 
