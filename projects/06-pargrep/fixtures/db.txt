@@ -1,0 +1,2 @@
+ERROR connection refused
+INFO reconnected

@@ -38,7 +38,7 @@ cargo test --workspace --locked
 | [03 · spanfmt](projects/03-spanfmt/) | `90s` 规范化为 `1m 30s` | [导读](projects/03-spanfmt/GUIDE.md) · [源码](projects/03-spanfmt/src/) | [trait 与关联类型](projects/03-spanfmt/GUIDE.md#parse) · [穷尽匹配](projects/03-spanfmt/GUIDE.md#error) · [格式化](projects/03-spanfmt/GUIDE.md#display) |
 | [04 · tail](projects/04-tail/) | 从文件或管道保留末尾 N 行 | [导读](projects/04-tail/GUIDE.md) · [源码](projects/04-tail/src/) | [泛型与 where](projects/04-tail/GUIDE.md#generic) · [复用缓冲区](projects/04-tail/GUIDE.md#buffer) · [三种遍历](projects/04-tail/GUIDE.md#iter) |
 | [05 · slowlog](projects/05-slowlog/) | 按路由查询最慢请求 | [导读](projects/05-slowlog/GUIDE.md) · [源码](projects/05-slowlog/src/) | [派生宏](projects/05-slowlog/GUIDE.md#derive) · [错误传播](projects/05-slowlog/GUIDE.md#map) · [查询](projects/05-slowlog/GUIDE.md#query) · [函数式组合](projects/05-slowlog/GUIDE.md#fold) |
-| 06 · pargrep | 用固定数量的线程搜索多个文件 | 规划中 | |
+| [06 · pargrep](projects/06-pargrep/) | 用固定数量的线程搜索多个文件 | [导读](projects/06-pargrep/GUIDE.md) · [源码](projects/06-pargrep/src/) | [闭包](projects/06-pargrep/GUIDE.md#capture) · [`'static`](projects/06-pargrep/GUIDE.md#static) · [动态分发](projects/06-pargrep/GUIDE.md#job) · [退出](projects/06-pargrep/GUIDE.md#shutdown) |
 | 07 · httpcheck | 并发检查 HTTP 服务 | 规划中 | |
 | 08 · kvserve | 提供可恢复的 HTTP 键值存储 | 规划中 | |
 
