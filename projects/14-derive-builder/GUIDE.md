@@ -1,0 +1,107 @@
+## 把 `Job::builder()` 追到编译阶段
+
+[调用方](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/src/jobs.rs) 中的 `!支付|错误率上升` 要变成一个 `Job<'_, &str>`。先忽略宏的实现，沿着这行输入走一次，再看哪些步骤发生在编译阶段。
+
+<a id="call"></a>
+
+### 1　调用方只看得到三个字段
+
+`Job<'a, T>` 借用一个标签 `&'a str`，按值保存一份正文 `T`，另有一个 `bool` 标记。`where T: Display` 允许正文在输出时使用 `{}` 格式化。CLI 选择 `T = &str`，所以正文和标签都可以借用输入。测试用数字作正文，证明设置方法保留了泛型。
+
+`parse` 只有一份借用输入。返回类型 `Result<Job<'_, &str>, &'static str>` 中，`'_` 让编译器推断标签的生命周期，正文引用也通过省略规则跟随输入。错误消息来自字符串字面量，独立于这一行的存活时间。
+
+| 执行到 | label 槽位 | body 槽位 | urgent 槽位 |
+|---|---|---|---|
+| `Job::builder()` | None | None | None |
+| `builder.urgent(true)` | None | None | Some(true) |
+| `builder.label(label)` | Some("支付") | None | Some(true) |
+| `builder.body(body)` | Some("支付") | Some("错误率上升") | Some(true) |
+
+调用 `build()` 消耗构建器，把三个值按声明顺序取出。没有 `!` 的那一行跳过 `urgent` 调用，最后用 `bool::default()` 得到 `false`。没有正文时，`body` 仍为 `None`，由 `ok_or(...)?` 提前返回错误。
+
+下面的普通 Rust 片段演示一个槽位怎样改变，不依赖任何宏库。
+
+```rust
+struct Draft<T> { body: Option<T> }
+
+impl<T> Draft<T> {
+    fn body(mut self, value: T) -> Self {
+        self.body = Some(value);
+        self
+    }
+}
+
+let start = Draft { body: None };
+let ready = start.body(String::from("旧")).body(String::from("新"));
+assert_eq!(ready.body.as_deref(), Some("新"));
+```
+
+`mut self` 允许修改已经归这个方法所有的值。尾表达式 `self` 把所有权传给下一次调用。赋值给同一槽位时旧值被丢弃。整个过程没有要求 `T: Clone`。若条件分支只写 `builder.urgent(true);` 而不接回返回值，后续继续使用原来的 `builder` 就会遇到移动错误。
+
+<a id="tokens"></a>
+
+### 2　过程宏收到的到底是什么？
+
+打开 [宏入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/builder-macro/src/lib.rs)。过程宏 crate 在宿主侧运行，主程序在自己的编译过程中调用它。宏定义和使用放在两个包里，`builder-macro` 是 Cargo 包名，Rust 路径中的 `builder_macro` 使用下划线。
+
+`#[proc_macro_derive(Builder, attributes(builder))]` 注册一个派生宏和它识别的辅助属性。字段上的 `#[builder(default)]` 由本项目定义语义。编译器会保留原始结构体并追加宏返回的定义。若展开函数又输出一份同名的原结构体，就会重复定义。
+
+| 阶段 | 主要类型 | 输入变成了什么 |
+|---|---|---|
+| 编译器入口 | `proc_macro::TokenStream` | 标识符、字面量、标点和分组等词法单元组成的流 |
+| `parse_macro_input!` | `syn::DeriveInput` | 含 `ident`、`vis`、`generics`、`data` 等字段的语法树 |
+| `expand` | `syn::Result<proc_macro2::TokenStream>` | 生成的新定义，或带源码位置的错误 |
+| `.into()` | `proc_macro::TokenStream` | 交回编译器继续解析和类型检查的代码 |
+
+`Data::Struct` 和 `Fields::Named` 两次匹配筛出具名结构体。此时每个 `field.ident` 都有值，才能把 `Option<Ident>` 中的字段名借出来。`Ident` 表示代码标识符。`format_ident!("{}Builder", name)` 构造的是一个新标识符 `JobBuilder`，普通的 `format!` 只会得到文本。
+
+`defaulted` 按路径找辅助属性，用 `parse_args::<syn::Ident>()` 读取括号里的一个名字。未知或重复标记会返回 `syn::Error`。`unwrap_or_else(Error::into_compile_error)` 只在出错时调用转换函数，生成编译诊断。运行时输入中缺少正文则是完全不同的错误，程序已经编译成功。
+
+<a id="generics"></a>
+
+### 3　同一组泛型，为什么要拆开？
+
+把 `generics.split_for_impl()` 的返回元组按出现位置排好。对下面这个声明，常量参数有默认值。
+
+```text
+struct Batch<T, const N: usize = 2> where T: Copy { values: [T; N] }
+```
+
+| 位置 | 变量 | 写入生成代码的内容 |
+|---|---|---|
+| 新结构体声明 | `generics` | `<T, const N: usize = 2>` |
+| `impl` 声明 | `impl_params` | `<T, const N: usize>` |
+| 具体类型使用处 | `args` | `<T, N>` |
+| 左花括号之前 | `predicates` | `where T: Copy` |
+
+`Job` 还带有生命周期实参 `'a`。把字段类型 `&'a str` 放进构建器时，构建器也必须声明这份生命周期。`split_for_impl` 让声明和使用处各自保留合法语法，避免把默认值复制进 `impl` 参数列表。
+
+只有标了默认值的字段需要满足 `Default`。宏取出相应的字段类型，以 `parse_quote!` 建立新的谓词，放到 `build` 方法的 `where` 子句上。例如 `Vec<T>: Default` 并不要求每个元素 `T` 实现 `Default`。这个约束在编译时检查，即使调用者每次都会主动设置这个字段，也必须成立。
+
+<a id="expanded"></a>
+
+### 4　看一次重复生成，再读展开版
+
+`quote!` 接收一段 Rust 语法模板。`#id` 插入变量里的标识符，`#ty` 插入字段类型，`#( ... )*` 同步遍历其中使用的序列。宏循环每次把字段名、类型和初始化表达式分别存进三个向量，保证同一位置描述同一字段。
+
+```text
+#(#names: ::core::option::Option<#types>,)*
+```
+
+对 `Job` 而言，生成的是下面三个字段。显式使用 `::core` 路径，可以避开调用者恰好定义的同名 `Option`。
+
+```text
+label: ::core::option::Option<&'a str>,
+body: ::core::option::Option<T>,
+urgent: ::core::option::Option<bool>,
+```
+
+现在按顺序打开[手写展开对照](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/src/expanded.rs)。第一段给每个字段增加一个可空槽位。第二段给原结构体添加 `builder()`。第三段给构建器添加三个设置方法和一个 `build()`。这里为可读性用了短路径，并把宏生成的静态报错文本直接写出来。
+
+如果原字段本来就是 `Option<T>`，对应槽位是 `Option<Option<T>>`。从未设置是外层 `None`，主动设置为空是 `Some(None)`。未标记默认值的字段只接受后者或具体值，这正是宏不必猜测字段类型含义的原因。
+
+`handwritten_and_derived_agree` 同时调用手写版与派生版，对照覆盖、默认值和缺字段三条路径。宏库单元测试还把故意写错的声明交给 `expand`，不会把错误代码混进正常程序。
+
+### 核对依据
+
+[Rust Reference 的派生宏](https://doc.rust-lang.org/reference/procedural-macros.html#derive-macros) · [TokenStream](https://doc.rust-lang.org/proc_macro/struct.TokenStream.html) · [syn 2 的 Generics::split_for_impl](https://docs.rs/syn/2/syn/struct.Generics.html#method.split_for_impl) · [quote! 的插值与重复](https://docs.rs/quote/1/quote/macro.quote.html)

@@ -1,0 +1,9 @@
+[package]
+name = "derive-builder"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# 派生宏定义在另一个 crate，在编译主程序时加载。
+builder-macro = { path = "builder-macro" }

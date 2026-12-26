@@ -1,0 +1,16 @@
+[package]
+name = "builder-macro"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+# 把库构建成宿主编译器可加载的过程宏。
+proc-macro = true
+
+[dependencies]
+# 标准库 proc_macro 是编译器入口。proc-macro2 还能在普通测试中构造词法单元流。
+proc-macro2 = "1"
+# syn 解析派生输入，quote 把 Rust 语法片段拼回输出。
+syn = "2"
+quote = "1"
