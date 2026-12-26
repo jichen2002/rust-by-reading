@@ -123,6 +123,8 @@ mod tests {
             },
             capacity,
         );
+        // join! 让当前任务轮询两个 Future，等两者完成后按参数顺序返回结果。
+        // 这里没有 spawn，因而也没有 quote_batch 回收独立任务时的 JoinError 这一层。
         let (a, b) = tokio::join!(inside.call(70), inside.call(70));
         assert_eq!((a, b), (Ok(70), Ok(70)));
 

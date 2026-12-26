@@ -45,7 +45,7 @@ fn submit<S: Local>(service: &S) {
 | `R: Send` | 中间件生成的 Future 会拥有请求，例如持有它等待许可 |
 | `impl Future<...> + Send` | 内层请求的 Future 在等待时保存在外层任务里，外层也要能够移动 |
 
-这里没有要求每次 `call` 的 Future 都是 `'static`。任务自己拥有 `Arc`，在任务内部借它创建 Future，再等到借用结束。与第 07 篇相同，外层任务拥有所需数据，内层调用可以短暂借用。
+这里没有要求每次 `call` 的 Future 都是 `'static`。任务自己拥有 `Arc`，在任务内部借它创建 Future，再等到借用结束。和 [07 中提交独立任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#tasks) 一样，外层任务拥有所需数据，内层调用可以短暂借用。
 
 <a id="layers"></a>
 
@@ -89,7 +89,7 @@ fn submit<S: Local>(service: &S) {
 
 `Limit::call` 中的 `let _permit = self.slots.acquire().await...;` 把许可绑定到局部变量。下划线前缀表示不在后文显式读取这个名字，许可仍然存在。换成 `let _ = ...;` 就没有绑定，语句一结束许可就被释放，限制会失效。
 
-正常返回、业务出错或外层超时丢弃等待中的 Future 时，许可守卫都会随作用域结束而归还。这与第 16 篇的对象池相同。计时器不能抢占一段长期不让出执行权的同步计算，也不能撤销一个外部系统已完成的操作。本例只等待计时器和查价，无需回滚业务状态。
+正常返回、业务出错或外层超时丢弃等待中的 Future 时，许可守卫都会随作用域结束而归还。这与 [16 中的对象池守卫](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/GUIDE.md#drop) 相同。计时器不能抢占一段长期不让出执行权的同步计算，也不能撤销一个外部系统已完成的操作。本例只等待计时器和查价，无需回滚业务状态。
 
 <a id="gat"></a>
 
@@ -159,9 +159,24 @@ fn choose(_: &dyn Service) {}
 
 `quote_batch` 先调用 `collect::<Result<_, _>>()?`。外层 `Result` 收集每行的验证结果，遇到首个错误停止。成功时由左边的 `Vec<_>` 推断出 `Vec<Request>`，然后才会提交任务。`Request` 拥有商品名，方便进入 `async move`。
 
-每个任务通过 `Arc::clone` 指向同一份已组装服务。若在循环里为每笔请求调用 `quotes()`，每个任务都会拥有独立信号量，无法限制整批处理的并发数。这里限制内层调用数，仍会为每行创建一个任务，和第 07 篇在提交前检查集合长度的方案有不同的内存代价。
+每个任务通过 `Arc::clone` 指向同一份已组装服务。若在循环里为每笔请求调用 `quotes()`，每个任务都会拥有独立信号量，无法限制整批处理的并发数。这里限制内层调用数，仍会为每行创建一个任务，和 [07 在提交前检查集合长度的方案](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#limit) 有不同的内存代价。
 
-`join_next().await` 先拿到任意完成的任务，再按 `index` 填回结果向量。应用层的未知商品与超时都已成为一行文字，任务本身发生 panic 才会走 `JoinError` 一类的错误路径。最后 `rows.concat()` 把已排序的行组装为一次输出。
+留意测试与主程序的区别。`tokio::join!(inside.call(70), inside.call(70))` 在当前任务里并发轮询两个分支，两个分支都完成后，按参数顺序返回一对结果。这里没有创建两个独立任务。`quote_batch` 则用 `JoinSet::spawn` 分别提交任务，先完成的可以先被取走。
+
+#### TIMEOUT 和取消任务，外层拿到的值一样吗？
+
+在 `quote_batch` 中，[`tasks.join_next().await`](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html#method.join_next) 的类型是 `Option<Result<(usize, String), tokio::task::JoinError>>`。从外往里读，先判断集合里是否还有任务可回收，再判断这个任务是否交出了约定的二元组。
+
+| 观察到的值 | 发生了什么 | `quote_batch` 怎么处理 |
+|---|---|---|
+| `Some(Ok((index, row)))` | 任务正常返回。哪怕查不到商品或内层调用超时，任务也已经把结果写成了 `MISSING` 或 `TIMEOUT` 一行 | 用输入下标填回 `rows[index]`，继续回收 |
+| `Some(Err(error))` | 任务被取消，或任务发生了被 Tokio 捕获的 panic。此时拿不到二元组 | `map_err` 将错误转成字符串，`?` 让整批提前返回 `Err` |
+| `None` | 集合为空。还有未完成的任务时，`join_next` 会等待 | 结束循环，用 `rows.concat()` 按输入顺序合并各行 |
+
+当前报价流程没有主动取消任务的分支。超时丢弃的是内层调用的 Future，外层任务还要把结果格式化。对照 [07 的取消语义](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#cancel) 和 [`catalog.rs` 的两个测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 可以分别看到两层结果。
+
+- `reports_success_missing_and_timeout_in_input_order` 走真实报价路径，确认包含 `TIMEOUT` 的整批仍能成功。
+- `join_errors_distinguish_cancellation_and_panic` 单独控制任务集合。先取消一个不会自行结束的任务，再让另一个任务 panic，分别用 [`JoinError`](https://docs.rs/tokio/latest/tokio/task/struct.JoinError.html) 的 `is_cancelled()` 和 `is_panic()` 验证原因。
 
 ### 核对依据
 

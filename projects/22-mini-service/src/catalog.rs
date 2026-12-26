@@ -66,6 +66,8 @@ fn quotes() -> impl Service<Request, Response = String, Error = Timed<Missing>> 
         inner: Catalog,
         budget: Duration::from_millis(300),
     };
+    // Limit::new 的第二个参数把 try_into 的目标定为 NonZeroUsize。
+    // 零或超出 usize 范围的值会转换失败。这里的常量 2 能表示且非零。
     let limited = Limit::new(timed, 2.try_into().unwrap());
     MapResponse {
         inner: limited,
@@ -98,6 +100,8 @@ pub async fn quote_batch(input: &str) -> Result<String, String> {
             (index, format!("{product}\t{status}\n"))
         });
     }
+    // 集合为空才得到 None。Some 中的 Result 描述任务能否交回 (usize, String)。
+    // TIMEOUT 仍能交回一行。任务被取消或 panic 时，下面的 ? 会让整批返回 Err。
     while let Some(result) = tasks.join_next().await {
         let (index, row) = result.map_err(|e| e.to_string())?;
         rows[index] = row;
@@ -119,6 +123,24 @@ mod tests {
             "pear\tOK 2 件 900 分\norange\tMISSING\napple\tTIMEOUT\napple\tOK 3 件 900 分\n"
         );
         assert_eq!(quote_batch("").await.unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn join_errors_distinguish_cancellation_and_panic() {
+        // 固定成与报价任务相同的输出类型。每次只放一个任务，不依赖调度次序。
+        let mut tasks = JoinSet::<(usize, String)>::new();
+        // 标准库的 pending 构造一个永远不返回 Ready 的 Future，避免正常完成抢在取消前。
+        // spawn 返回 AbortHandle。abort 只请求取消，等 join_next 回收时才能确认结果。
+        let handle = tasks.spawn(std::future::pending());
+        handle.abort();
+        // unwrap 取出 Some，unwrap_err 再取出 Err 中的 JoinError。
+        let cancelled = tasks.join_next().await.unwrap().unwrap_err();
+        assert!(cancelled.is_cancelled());
+
+        tasks.spawn(async { panic!("模拟报价任务异常") });
+        let panicked = tasks.join_next().await.unwrap().unwrap_err();
+        assert!(panicked.is_panic());
+        assert!(tasks.join_next().await.is_none());
     }
 
     #[test]
