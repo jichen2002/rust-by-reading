@@ -1,8 +1,10 @@
 ## 一个任务说“稍后再来”，谁负责记住它？
 
+**相关路线**　[任务与所有权][r-tasks] · [Future 与唤醒][r-poll] · [跨任务追踪][r-trace] · [符号与库速查][lookup]
+
 <a id="submit"></a>
 
-从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/main.rs) 的 `executor.spawn(async move { … })` 开始。这里的 `spawn` 是本项目的普通方法，只把任务放入向量。读完输入后，`executor.run()` 才在当前线程轮询它们。[07 中 Tokio 的 `spawn`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#tasks) 提交后就可以由运行时独立调度。这里如果第二行格式错误，`parse(&line, i + 1)?` 会提前退出 `main`，第一份任务连第一页也没打印。
+从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/main.rs) 的 `executor.spawn(async move { … })` 开始。这里的 `spawn` 是本项目的普通方法，只把任务放入向量。读完输入后，`executor.run()` 才在当前线程轮询它们。[07 中 Tokio 的 `spawn`][p07-tasks] 提交后就可以由运行时独立调度。这里如果第二行格式错误，`parse(&line, i + 1)?` 会提前退出 `main`，第一份任务连第一页也没打印。
 
 <a id="yield-once"></a>
 
@@ -32,6 +34,8 @@
 | 0 | draft 3/3 | Ready | 空 |
 
 一个 `poll` 可以执行很多普通语句。只有遇到尚未就绪的子计算并把 `Pending` 传出去，其他任务才有机会在本线程运行。删掉让出操作，第一份就会连打三页。若在任务中阻塞等待一秒，本线程里所有其他任务也要等。
+
+**回看**　[07 · 构造 Future 后由谁驱动][p07-future] · [17 · 条件变量返回后还要重查状态][p17-wait]
 
 <a id="pin"></a>
 
@@ -64,6 +68,8 @@ let mut cx = Context::from_waker(Waker::noop());
 assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
 ```
 
+**接着读**　[20 · 再借用一次，保留原来的任务引用][p20-reborrow] · [23 · 每次轮询结束时恢复原有上下文][p23-instrument]
+
 <a id="wake"></a><a id="p19-wake"></a>
 
 ### 3　从一次 wake 回到下一次 poll
@@ -76,18 +82,20 @@ assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
 4. `slots[id]` 中的 `Some((task, ticket))` 表示任务还在。执行器先清除排队标记，再轮询。顺序若反过来，`YieldOnce` 在轮询期间发出的通知会误以为自己还在队列里，于是没有下一次轮询。
 5. `Ready` 令槽位变成 `None`。保留下标可以让旧的 Waker 安全失效，`let Some(…) = … else { continue; };` 直接跳过过期编号。最后一个任务完成就退出，无须等所有外部 Waker 被释放。
 
+**接着读**　[20 · 从就绪事件找到要唤醒的任务][p20-waker] · [21 · 给唤醒凭证多套一层 `Arc` 为什么报错][p21-ticket] · [21 · 多线程任务怎样生成 `Waker`][p21-wake]
+
 <a id="slot"></a>
 
 #### 解构时借了两个字段，怎么还能清空槽位？
 
-沿 `let Some((task, ticket)) = &mut slots[id] else { … };` 逐层读。匹配右侧的可变引用时，Rust 会沿引用检查 `Some` 和元组模式，未显式指定绑定方式的字段名在这里也按可变引用绑定。可核对 [Rust Reference 的默认绑定方式](https://doc.rust-lang.org/reference/patterns.html#binding-modes)。
+在 [01 · 拆开统计结果][p01-tuple] 中，模式直接接收元组。这里要拆开一份可变借用。沿 `let Some((task, ticket)) = &mut slots[id] else { … };` 逐层读。匹配右侧的可变引用时，Rust 会沿引用检查 `Some` 和元组模式，未显式指定绑定方式的字段名在这里也按可变引用绑定。可核对 [Rust Reference 的默认绑定方式](https://doc.rust-lang.org/reference/patterns.html#binding-modes)。
 
 | 位置 | 类型 | 本轮最后一次使用 |
 |---|---|---|
 | `ticket` | `&mut Arc<Ticket>` | `Arc::clone(ticket)` 临时借用句柄，给 `Waker` 一份独立持有的强引用 |
 | `task` | `&mut Task<'a>` | `task.as_mut().poll(&mut context)` 借出固定的可变引用，本次轮询完成后不再使用 |
 
-把元组简化成两个字符串，仍然能看到 [02 的最后使用点](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use)。两份借用都用完就可以清空槽位。
+把元组简化成两个字符串，仍然能看到 [02 的最后使用点][p02-last-use]。两份借用都用完就可以清空槽位。
 
 ```rust
 let mut slot = Some((String::from("draft"), String::from("ready")));
@@ -111,7 +119,7 @@ assert!(slot.is_none());
 
 两个例子都直接构造了 `Some`，所以用 `unreachable!()` 标记不应到达的分支。如果真走到这里，宏会触发 panic。真实执行器会收到旧通知，遇到 `None` 就执行 `continue`，继续取编号。
 
-`Pending` 不会自动重新入队。这里的每次自唤醒对应实际的一页进展。等待网络时，若每次返回 `Pending` 都立刻自唤醒，却没有新数据，就会形成忙等。下一篇用 OS 事件来决定何时通知。
+`Pending` 不会自动重新入队。这里的每次自唤醒对应实际的一页进展。等待网络时，若每次返回 `Pending` 都立刻自唤醒，却没有新数据，就会形成忙等。[20 · 就绪事件和唤醒][p20-waker]用操作系统事件决定何时通知。
 
 <a id="local"></a>
 
@@ -119,8 +127,29 @@ assert!(slot.is_none());
 
 `async move` 按值捕获名字和页数，也按值捕获 `output: &RefCell<Vec<String>>` 这份引用。引用指向 `main` 中的 `printed`，因此任务无需 `'static`。`run(self)` 在返回前消耗执行器并释放任务，后续才能用 `printed.into_inner()` 取走向量。
 
-和 [10 中的目录节点](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow) 一样，`RefCell::borrow_mut()` 在运行时检查是否存在冲突借用，返回守卫。`output.borrow_mut().push(…)` 的临时守卫在语句末尾释放。若把守卫保存到下一次 `.await` 之后，另一任务就可能在此期间借用失败并 panic。单线程也要关心暂停点。
+和 [10 中的目录节点][p10-borrow] 一样，`RefCell::borrow_mut()` 在运行时检查是否存在冲突借用，返回守卫。`output.borrow_mut().push(…)` 的临时守卫在语句末尾释放。若把守卫保存到下一次 `.await` 之后，另一任务就可能在此期间借用失败并 panic。单线程也要关心暂停点。
 
 `Executor::spawn` 没有 `Send` 约束。测试 `another_thread_can_wake_a_local_future` 把克隆出的 `Waker` 交给另一个线程，真正的 Future 和它借用的 `Cell` 仍然由原线程轮询。把通知发回来和把任务本身搬过去是两件独立的事。
 
+**回看**　[07 · `async move` 怎样把环境交给任务][p07-tasks]
+
+**接着读**　[21 · 哪些任务可以跨工作线程调度][p21-future] · [23 · 每次轮询结束时恢复原有上下文][p23-instrument]
+
 可核对 [Future::poll](https://doc.rust-lang.org/std/future/trait.Future.html#tymethod.poll)、[Pin 与 Unpin](https://doc.rust-lang.org/std/pin/)、[Wake](https://doc.rust-lang.org/std/task/trait.Wake.html)、[Waker::wake](https://doc.rust-lang.org/std/task/struct.Waker.html#method.wake)、[AtomicBool::swap](https://doc.rust-lang.org/std/sync/atomic/struct.AtomicBool.html#method.swap) 和 [Receiver::recv](https://doc.rust-lang.org/std/sync/mpsc/struct.Receiver.html#method.recv)。
+
+[lookup]: ../../READING.md#lookup
+[p01-tuple]: ../01-textstat/GUIDE.md#tuple
+[p02-last-use]: ../02-minigrep/GUIDE.md#last-use
+[p07-future]: ../07-httpcheck/GUIDE.md#future
+[p07-tasks]: ../07-httpcheck/GUIDE.md#tasks
+[p10-borrow]: ../10-treefs/GUIDE.md#borrow
+[p17-wait]: ../17-bounded-queue/GUIDE.md#wait
+[p20-reborrow]: ../20-mini-reactor/GUIDE.md#reborrow
+[p20-waker]: ../20-mini-reactor/GUIDE.md#waker
+[p21-future]: ../21-mini-runtime/GUIDE.md#future
+[p21-ticket]: ../21-mini-runtime/GUIDE.md#ticket
+[p21-wake]: ../21-mini-runtime/GUIDE.md#wake
+[p23-instrument]: ../23-mini-tracing/GUIDE.md#instrument
+[r-poll]: ../../READING.md#r-poll
+[r-tasks]: ../../READING.md#r-tasks
+[r-trace]: ../../READING.md#r-trace

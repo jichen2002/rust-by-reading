@@ -4,6 +4,8 @@
 
 [导读](GUIDE.md) · [执行器](src/lib.rs) · [打印任务](src/main.rs) · [样本](fixtures/jobs.txt) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[任务与所有权](../../READING.md#r-tasks) · [Future 与唤醒](../../READING.md#r-poll) · [跨任务追踪](../../READING.md#r-trace) · [知识速查](../../READING.md#lookup)
+
 ## 看三份任务怎样交错
 
 从仓库根目录运行。
