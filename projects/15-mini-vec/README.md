@@ -4,6 +4,8 @@
 
 [精读数组实现](src/lib.rs) · [命令行入口](src/main.rs) · [导读](GUIDE.md) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[内存与 FFI](../../READING.md#r-memory) · [知识速查](../../READING.md#lookup)
+
 ## 看一次实际编辑
 
 从仓库根目录运行。程序从标准输入读到 EOF 后输出最终草稿。
@@ -40,9 +42,9 @@ cargo run -q -p mini-vec < projects/15-mini-vec/fixtures/invalid.txt
 
 ## 阅读顺序
 
-1. [有效前缀和所有权](GUIDE.md#invariant)　区分容量与元素个数，解释 `NonNull<T>`、`PhantomData<T>`。
+1. [有效前缀和所有权](GUIDE.md#invariant)　区分容量与元素个数，解释 [`NonNull<T>`、`PhantomData<T>`](GUIDE.md#marker)。
 2. [申请新布局](GUIDE.md#allocation)　跟随 1、2、4 个槽的变化，核对布局、对齐和溢出检查。
-3. [逐处审计 unsafe](GUIDE.md#unsafe)　`write`、`read` 和切片各要求哪些前提？
+3. [逐处审计 unsafe](GUIDE.md#unsafe)　`write`、`read` 和[借出切片](GUIDE.md#slice)各要求哪些前提？
 4. [释放与零大小类型](GUIDE.md#drop)　元素析构和内存回收为什么分开？没有存储字节的元素也要析构吗？
 
 运行 `cargo test -p mini-vec --locked`。测试覆盖非复制类型的移出、对齐、溢出、零大小类型和析构展开。用例只能验证选定路径，每个 `unsafe` 块旁的安全条件仍须逐条核对。

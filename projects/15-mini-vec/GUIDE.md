@@ -1,5 +1,7 @@
 ## 动态数组里的三个数字
 
+**相关路线**　[内存与 FFI][r-memory] · [符号与库速查][lookup]
+
 从仓库根目录运行 `cargo run -q -p mini-vec < projects/15-mini-vec/fixtures/draft.txt`，得到“标题”和“正文”两行。程序先添加三行，撤销两行，再添加一行。最后重新用到的那个槽，原来归谁所有？
 
 <a id="invariant"></a>
@@ -8,7 +10,7 @@
 
 `main.rs` 通过 `use mini_vec::MiniVec;` 导入本包的库。包名里的连字符在 Rust 路径里换成下划线。`MiniVec::new()` 创建空容器，第一次 `draft.push(text.to_owned())` 让编译器知道这里的 `T` 是 `String`。`line.strip_prefix("add ")` 只借出当前输入行的一部分，`to_owned` 把这段内容复制为能独立存活的字符串。
 
-反过来看 `draft.pop().ok_or_else(invalid)?;`。`pop` 的返回值是 `Option<String>`。空容器得到 `None`，此时才调用捕获了行号的 `invalid`，把失败变成 `io::Error`。非空时得到 `Some(String)`，`ok_or_else` 将它变为 `Ok(String)`，`?` 取出其中的所有权。语句没有绑定这个值，因此分号处就会释放这段正文。可对照 [02 的借用结束与变量析构](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use)。
+反过来看 `draft.pop().ok_or_else(invalid)?;`。`pop` 的返回值是 `Option<String>`。空容器得到 `None`，此时才调用捕获了行号的 `invalid`，把失败变成 `io::Error`。非空时得到 `Some(String)`，`ok_or_else` 将它变为 `Ok(String)`，`?` 取出其中的所有权。语句没有绑定这个值，因此分号处就会释放这段正文。可对照 [02 的借用结束与变量析构][p02-last-use]。
 
 按元素计数的 `len`、按槽计数的 `cap` 和每槽的字节数 `size_of::<T>()` 要分开看。`String` 自身负责管理正文的字节。扩容时移动的是连续排列的 `String` 值，无须逐个复制它们拥有的正文。
 
@@ -28,11 +30,13 @@
 2. 当元素字节数 `size_of::<T>() > 0` 且容量 `cap > 0` 时，`ptr` 指向独占的、按 `T` 对齐的整块分配。其余情况指针也要非空、对齐，但没有需要释放的存储。
 3. 每个仍在数组内的值都由它负责析构。取走的值交给调用者，不能重复释放。
 
+**接着读**　[18 · 保留原始字节，把文本检查留给后续][p18-input]
+
 <a id="marker"></a>
 
 `NonNull<T>` 排除了空指针值。它无法证明目标已经初始化、存储仍有效或当前拥有独占访问权。`PhantomData<T>` 是零大小标记，让类型显式表达“逻辑上持有 T”，参与编译器对类型关系的判断。例如，含引用的类型能否用在要求更短借用的位置，涉及型变。当前结构已有 `Drop` 实现，编译器的析构检查已会考虑泛型 `T`，这里保留标记是为了写明拥有关系。
 
-标记本身不会执行元素析构，也不会让裸指针自动获得跨线程共享能力。编译器推导自动 trait 时也会考虑标记里的类型。可对照 [17 的 Send 和 Sync](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#send)，以及 [21 用 `PhantomData<Rc<()>>` 限制执行器跨线程移动的例子](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/GUIDE.md#shutdown)。
+标记本身不会执行元素析构，也不会让裸指针自动获得跨线程共享能力。编译器推导自动 trait 时也会考虑标记里的类型。可对照 [17 的 Send 和 Sync][p17-send]，以及 [21 用 `PhantomData<Rc<()>>` 限制执行器跨线程移动的例子][p21-owner]。
 
 <a id="sized"></a>
 
@@ -58,7 +62,7 @@ fn slot_bytes<T: Sized>() -> usize {
 let _ = slot_bytes::<str>(); // E0277，str 不满足 Sized
 ```
 
-[09 的查找方法](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/GUIDE.md#borrow) 用 `?Sized` 放宽了查询类型的约束，因为它只接收引用。这里要把元素按值放入一组等宽的槽。`MiniVec<()>` 是合法的，`new` 给它的逻辑容量是 `usize::MAX`，仍然不用为槽分配内存。
+[09 的查找方法][p09-borrow] 用 `?Sized` 放宽了查询类型的约束，因为它只接收引用。这里要把元素按值放入一组等宽的槽。`MiniVec<()>` 是合法的，`new` 给它的逻辑容量是 `usize::MAX`，仍然不用为槽分配内存。
 
 <a id="allocation"></a>
 
@@ -86,6 +90,8 @@ assert!(Layout::array::<u64>(usize::MAX).is_err());
 
 `realloc` 可能移动分配。成功后必须改用返回的指针，即使地址看起来没有变化。`NonNull::new(raw.cast())` 把字节指针转成目标元素指针并检查是否为空。空指针表示分配失败，`handle_alloc_error` 负责不返回的错误处理。只有成功后才保存新容量。扩容有时需要移动已有的全部元素，连续追加时翻倍策略让平均每次搬移的元素数保持常数量级。
 
+**接着读**　[18 · `repr(C)` 与调用约定各管什么][p18-abi]
+
 <a id="unsafe"></a>
 
 ### 3. 逐个检查裸指针操作
@@ -95,6 +101,8 @@ assert!(Layout::array::<u64>(usize::MAX).is_err());
 **追加。** `ptr.as_ptr()` 得到 `*mut T`，`add(self.len)` 以元素为单位偏移。扩容检查已保证这个位置在容量之内。`write(value)` 直接初始化槽，跳过对旧内容的析构。如果用普通赋值替换，可能试图析构一个从未初始化过的 `String`。写成功后才增加长度。
 
 **弹出。** `self.len.checked_sub(1)?` 遇到 0 就从返回 `Option<T>` 的 `pop` 返回 `None`。非空时先缩短有效前缀，再用 `read()` 按值取出刚移出前缀的元素。`read` 不会清除槽里的旧字节，容器必须从此把它当成未初始化位置。`undo` 的成功路径里，取出的 `String` 在语句末释放。后来再追加“正文”时直接用 `write` 覆盖该位置即可。
+
+**接着读**　[18 · 输出参数什么时候可以读][p18-uninit]
 
 <a id="slice"></a>
 
@@ -106,6 +114,8 @@ let old = lines.as_slice();
 lines.push(String::from("正文"));
 println!("{}", old[0]);
 ```
+
+**接着读**　[16 · 守卫如何调用内部值的方法][p16-deref] · [18 · 从外部指针构造切片的前提][p18-safety]
 
 <a id="drop"></a><a id="p15-drop"></a>
 
@@ -119,6 +129,8 @@ println!("{}", old[0]);
 
 测试给 `Flag` 加上 `#[repr(align(64))]` 后追加 7 次，弹出并释放一个，再销毁整个容器。累计析构次数从 1 到 7。另一项测试使用带实际数据且按 256 字节对齐的类型，检查每轮扩容后的地址和取回的内容。
 
+**接着读**　[16 · 第二次申请失败，谁归还第一个对象][p16-drop]
+
 <a id="drop-count"></a>
 
 #### 怎样验证“恰好释放一次”？
@@ -127,12 +139,27 @@ println!("{}", old[0]);
 
 | 测试对象 | 如何记录 | 为什么这个数值重要 |
 |---|---|---|
-| `Tracked<'_>` | 每项借用同一个 `Cell<usize>`。通过共享引用也能 `get` 旧数、`set` 新数，见 [11 的观测计数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/GUIDE.md#lazy) | 追加 33 项，弹出一项保存在 `last`，再添加一项。此时计数为 0，销毁容器后为 33，单独销毁 `last` 才到 34 |
+| `Tracked<'_>` | 每项借用同一个 `Cell<usize>`。通过共享引用也能 `get` 旧数、`set` 新数，见 [11 的观测计数][p11-inspect] | 追加 33 项，弹出一项保存在 `last`，再添加一项。此时计数为 0，销毁容器后为 33，单独销毁 `last` 才到 34 |
 | `Flag` | 空结构体没有字段，析构时访问函数内声明的 `static DROPS`。`AtomicUsize` 允许共享访问，`fetch_add` 原子加一 | `#[repr(align(64))]` 把对齐要求提高到 64 字节。即使大小为 0，`is_aligned()` 仍必须为真，析构也仍按逻辑数量执行 |
 | `Item(bool)` | 先计数，仅中间那一项触发 panic。`catch_unwind` 在栈展开时把失败交回测试 | 必须同时看到 `Err` 和累计 3 次析构，才能确认异常发生且最后一项也被清理 |
 
-计数器仅记录事件次数，没有依靠它传递其他内存里的值。这里使用 `Ordering::Relaxed`，具体保证可对照 [17 的等待次数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#ordering)。[`catch_unwind`](https://doc.rust-lang.org/std/panic/fn.catch_unwind.html) 只能捕获发生栈展开的 panic，不能拦截进程中止。
+计数器仅记录事件次数，没有依靠它传递其他内存里的值。这里使用 `Ordering::Relaxed`，具体保证可对照 [17 的等待次数][p17-ordering]。[`catch_unwind`](https://doc.rust-lang.org/std/panic/fn.catch_unwind.html) 只能捕获发生栈展开的 panic，不能拦截进程中止。
 
 ### 核对依据
 
 [Rustonomicon · 零大小类型](https://doc.rust-lang.org/nomicon/vec/vec-zsts.html) · [PhantomData](https://doc.rust-lang.org/nomicon/phantom-data.html) · [布局](https://doc.rust-lang.org/std/alloc/struct.Layout.html) · [分配器的 realloc 契约](https://doc.rust-lang.org/std/alloc/trait.GlobalAlloc.html#method.realloc) · [ptr::write](https://doc.rust-lang.org/std/ptr/fn.write.html) · [ptr::read](https://doc.rust-lang.org/std/ptr/fn.read.html) · [切片的前提](https://doc.rust-lang.org/std/slice/fn.from_raw_parts.html) · [drop_in_place](https://doc.rust-lang.org/std/ptr/fn.drop_in_place.html)
+
+[lookup]: ../../READING.md#lookup
+[p02-last-use]: ../02-minigrep/GUIDE.md#last-use
+[p09-borrow]: ../09-lru-cache/GUIDE.md#borrow
+[p11-inspect]: ../11-iterkit/GUIDE.md#inspect
+[p16-deref]: ../16-object-pool/GUIDE.md#deref
+[p16-drop]: ../16-object-pool/GUIDE.md#drop
+[p17-ordering]: ../17-bounded-queue/GUIDE.md#ordering
+[p17-send]: ../17-bounded-queue/GUIDE.md#send
+[p18-abi]: ../18-rust-ffi/GUIDE.md#abi
+[p18-input]: ../18-rust-ffi/GUIDE.md#input
+[p18-safety]: ../18-rust-ffi/GUIDE.md#safety
+[p18-uninit]: ../18-rust-ffi/GUIDE.md#uninit
+[p21-owner]: ../21-mini-runtime/GUIDE.md#owner
+[r-memory]: ../../READING.md#r-memory

@@ -2,6 +2,8 @@
 
 哪些槽位保存了有效的 T？扩容、零大小类型和析构需要守住什么条件？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/15-mini-vec)
 
+{{#include links.md}}
+
 {{#include ../projects/15-mini-vec/GUIDE.md}}
 
 ## 对照完整源码
