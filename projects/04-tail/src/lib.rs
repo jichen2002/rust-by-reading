@@ -1,6 +1,7 @@
 //! 从输入中保留最后 N 行。用 `Window<String>` 保存行，用 BufRead / Write 隔离 IO。
 //! 每行包含读到的原始行尾。读到 EOF 才写出，读取失败时不输出不完整的窗口。
 
+// VecDeque 是标准库双端队列。下面从尾部追加，从头部移走最旧元素。
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 
@@ -17,6 +18,7 @@ impl<T> Window<T> {
     pub fn new(limit: usize) -> Self {
         Self {
             limit,
+            // 上面的 limit 是 limit: limit 的简写。这里由字段声明推断出 VecDeque<T>。
             items: VecDeque::new(),
         }
     }
@@ -42,6 +44,7 @@ impl<T> Window<T> {
     }
 }
 
+// Item 指每轮交出的值，IntoIter 指负责逐一交付的迭代器，都是这个 trait 的关联类型。
 // 按值接收窗口时，for 使用这一份实现。直接复用标准库队列已有的迭代器。
 impl<T> IntoIterator for Window<T> {
     type Item = T;
@@ -64,6 +67,7 @@ pub fn read_tail<R>(mut input: R, limit: usize) -> io::Result<Window<String>>
 where
     R: BufRead,
 {
+    // mut input 允许 read_line 可变借用输入并推进位置。where 限定 R 必须实现 BufRead。
     let mut window = Window::new(limit);
     if limit == 0 {
         return Ok(window);
@@ -73,6 +77,7 @@ where
     // read_line 将字节追加到 String 中，返回读取的字节数。空行也至少有一个 LF。
     while input.read_line(&mut line)? != 0 {
         // 右边先把 line 移入窗口。若挤出旧行，就用它接收下一行，否则拿一个空串。
+        // 接收者是 Option<String>，None 时才调用 String::default() 创建空串。
         line = window.push(line).unwrap_or_default();
         // clear 把长度归零，保留旧行已经分配的空间。此时窗口里的新行不受影响。
         line.clear();

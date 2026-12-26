@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+// &[&str] 是对一组字符串引用的借用，既能传数组的视图，也能传 Vec 的视图。
 fn run(args: &[&str], input: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tail"))
         .args(args)
@@ -20,6 +21,7 @@ fn run(args: &[&str], input: &[u8]) -> Output {
 fn file_and_pipe_agree() {
     for result in [
         run(&["2", "fixtures/events.txt"], b""),
+        // include_bytes! 在编译时嵌入原始字节，保留文件里的每一个换行符。
         run(&["2"], include_bytes!("../fixtures/events.txt")),
     ] {
         assert!(result.status.success());
@@ -57,6 +59,7 @@ fn invalid_data_even_in_discarded_lines_fails_without_output() {
 
 #[test]
 fn invalid_arguments_and_missing_file_fail() {
+    // vec![] 与 vec![""] 分别表示缺少行数、提供了一个空参数，命中不同的失败路径。
     for args in [
         vec![],
         vec![""],

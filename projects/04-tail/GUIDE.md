@@ -2,6 +2,32 @@
 
 `printf 'a\nb\nc' | cargo run -q -p tail -- 2` 最终输出 `b\nc`。读到第二行时，程序还不知道将来是否有第三行。若立刻输出 `a`，再收到 `c` 时就来不及撤回。因此程序需要一个能装下最近两行的容器，读到 EOF 再统一写出。
 
+<a id="args"></a>
+
+### 入口先分清缺失、空串和非法数字
+
+`raw` 是命令行交出的 `OsString`。`raw.to_str()` 可能因为编码不合法返回 `None`，这也是为什么 `ok_or_else(usage)?` 要放在数字检查前。`usage` 指函数本身，只有 `None` 才会调用它。若改写成 `ok_or(usage())`，会先求出参数，哪怕已有合法文本也要构造一次错误。下面用一个会立即失败的函数验证成功路径。
+
+```rust
+fn unexpected() -> &'static str {
+    panic!("已有文本，不应构造错误")
+}
+let text = Some("2").ok_or_else(unexpected);
+assert_eq!(text, Ok("2"));
+assert!("".bytes().all(|b| b.is_ascii_digit()));
+assert!("".parse::<usize>().is_err());
+assert!(!"+2".bytes().all(|b| b.is_ascii_digit()));
+```
+
+| 传入的第一个参数 | 入口经历的检查 |
+|---|---|
+| 没有提供 | `args.next()` 为 `None`，在 `let … else` 返回用法错误 |
+| `""` | `all` 只要找不到反例就返回 `true`。没有任何字节时，闭包一次也不会执行。`parse` 随后拒绝空串 |
+| `"+2"` | 读到加号时 `all` 就停止。只允许 ASCII 数字是这个命令规定的输入格式 |
+| `"0"` | 成功得到 `0usize`。若给了路径，`File::open` 仍先执行，`read_tail` 才会跳过读取 |
+
+[03 的数字换算](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/GUIDE.md#error) 需要区分具体解析错误，这里统一打印用法。`map_err(|_| usage())` 只在 `parse` 失败时调用闭包，`_` 忽略传入的解析错误。`ok_or_else` 处理的是 `None`，没有错误值可传，所以它只需要一个零参数函数。
+
 <a id="generic"></a>
 
 ## 1　参数不同，怎样走进同一个函数？
@@ -88,5 +114,11 @@ assert_eq!(output, "a\nb\n");
 - `for line in window` 取走整个窗口。`impl<T> IntoIterator for Window<T>` 选择 `Item = T`，再用 `IntoIter` 指定真正执行 `next` 的类型。`into_iter(self)` 把队列移出窗口，交给标准库实现。`write_tail` 正好用这种方式把 `String` 一行一行取走。
 
 最后，`write_all` 尝试写完每行的全部字节，`flush` 将待写内容交给下层。读阶段用 `?` 提前退出时根本不会进入写阶段。若最后刷新时才出错，函数仍需将错误交给调用者。[测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/tests/window.rs) 中的 `Broken` 专门模拟了这条路径。
+
+### 不打开文件，怎样确认没有读取或漏掉写入错误？
+
+[窗口测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/tests/window.rs) 让输入和输出各承担一项检查。输入端用 `Cursor::new(b"\xff\n")` 包住一段非法 UTF-8。传入 `&mut input` 并请求零行，调用成功且 `input.position() == 0`，说明没有推进光标。传入 `input` 本身也能调用，但随后就无法再向它查询位置。
+
+输出端给 `Broken` 实现 `Write`。`write` 报告成功接收全部字节，`flush` 才返回 `BrokenPipe`。测试用 `unwrap_err()` 要求整个调用失败，再用 `kind()` 核对错误类别。若删掉最后一次刷新，即使前面的 `write_all` 都成功，这个测试也会发现差异。
 
 核对 [BufRead::read_line](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.read_line)、[VecDeque](https://doc.rust-lang.org/std/collections/struct.VecDeque.html)、[String::clear](https://doc.rust-lang.org/std/string/struct.String.html#method.clear)、[impl Trait](https://doc.rust-lang.org/reference/types/impl-trait.html) 和 [IntoIterator](https://doc.rust-lang.org/std/iter/trait.IntoIterator.html)。
