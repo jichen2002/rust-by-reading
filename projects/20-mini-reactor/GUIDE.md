@@ -2,6 +2,8 @@
 
 假设第一个客户只发送 `a`，读到回显后保持连接不动。第二个客户随后发来 `echo 青山\n` 并关闭发送方向。第二个可以先拿齐结果并退出，过一会第一个再发 `b` 也能得到答复。[回环测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/20-mini-reactor/tests/cli.rs) 就按这个顺序运行。
 
+先看 [`main.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/20-mini-reactor/src/main.rs) 如何让测试连得上服务。端口 `0` 让系统挑一个可用端口。`listener.local_addr()?` 取回实际地址，`writeln!` 打印它，`out.flush()?` 在进入等待循环前把缓冲的输出交给下层。测试用 `BufReader` 只读第一行就能发起连接。若先等子进程结束再读地址，双方会一直等到服务超时。
+
 <a id="reactor"></a>
 
 ### 1　同名的两种 Poll
@@ -51,6 +53,44 @@ assert_eq!(&source[n..], b"ho ");
 读缓冲区非空时 `read` 的 `Ok(0)` 表示接收方向 EOF。此时待写区已空，`Poll::Ready(Ok(written))` 交出本连接累计写入值。非空待写区上的 `write` 返回 `Ok(0)` 则没有进展，服务把它作为 `WriteZero` 报错。`Interrupted` 可以重试，其余故障通过 `Poll::Ready(Err(e))` 返回。
 
 `self: Pin<&mut Self>` 说明执行器提供固定的可变引用。这里 `Echo` 内只有普通字段，没有内部自引用，满足 `Unpin`，因此可用 `get_mut` 取得 `&mut Echo`。编译器知道 `stream` 和 `buffer` 是互不重叠的字段，允许同时可变借用 socket 和缓冲区来读入。
+
+<a id="reborrow"></a>
+
+#### `&mut *task` 为什么先解引用再借用？
+
+`tasks.get_mut(&id)` 返回 `Option<&mut Echo>`，`expect` 取出已有的可变引用。`*task` 指定所借的那个 `Echo` 所在的位置，`&mut *task` 再从那里借出一份使用时间更短的可变引用，类型仍是 `&mut Echo`。这和 [13 重借用写入器](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/GUIDE.md#reborrow) 用的是同一条规则。
+
+此处 `Pin::new` 按值接收指针参数。把临时借用交给它，`poll` 返回后，原来的 `task` 还能在 `Pending` 分支调用 `interest()`，或在 `Ready` 分支取出 `&mut task.stream` 注销连接。
+
+用 [`ready`](https://doc.rust-lang.org/std/future/fn.ready.html) 构造一个首次轮询就能返回整数的 Future。它不依赖唤醒，所以可以沿用 [19 的 `Waker::noop()`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/GUIDE.md#pin)。第一次轮询后，通过原引用把已经完成的 Future 换成一个新的，再轮询新值。
+
+```rust
+use std::future::{Future, ready};
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+
+let mut item = ready(7);
+let task = &mut item;
+let mut cx = Context::from_waker(Waker::noop());
+assert_eq!(Pin::new(&mut *task).poll(&mut cx), Poll::Ready(7));
+*task = ready(8);
+assert_eq!(Pin::new(task).poll(&mut cx), Poll::Ready(8));
+```
+
+只改第一次调用，直接传 `task`。在这个泛型调用中，移走的是可变引用本身，后面的赋值就不能再用它。最后一次调用之后没有别的使用，因此正例中最后一次可以直接传 `task`。
+
+```compile_fail,E0382
+use std::future::{Future, ready};
+use std::pin::Pin;
+use std::task::{Context, Poll, Waker};
+
+let mut item = ready(7);
+let task = &mut item;
+let mut cx = Context::from_waker(Waker::noop());
+assert_eq!(Pin::new(task).poll(&mut cx), Poll::Ready(7));
+*task = ready(8); // E0382，上一行已移走 task
+assert_eq!(Pin::new(task).poll(&mut cx), Poll::Ready(8));
+```
 
 <a id="waker"></a>
 

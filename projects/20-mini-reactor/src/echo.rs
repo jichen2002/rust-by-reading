@@ -14,6 +14,7 @@ pub(crate) struct Echo {
     pub stream: TcpStream,
     pub waiter: Option<Waker>,
     pub registered: Interest,
+    // [u8; 4096] 是定长数组类型，下方 [0; 4096] 则是用 4096 个零构造该数组。
     buffer: [u8; 4096],
     start: usize,
     end: usize,
@@ -52,6 +53,8 @@ impl Future for Echo {
         // 每轮给一条连接有限的读写机会。若持续有进展，随后主动排队继续处理。
         for _ in 0..32 {
             let writing = this.start < this.end;
+            // mio::net::TcpStream 实现了标准库的 Write 和 Read。
+            // write 借用待写切片，read 借用可改写的缓冲区，两条分支都返回 io::Result<usize>。
             let result = if writing {
                 this.stream.write(&this.buffer[this.start..this.end])
             } else {

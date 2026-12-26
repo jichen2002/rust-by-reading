@@ -50,4 +50,4 @@ connections=1 bytes=12
 
 ## 阅读和验证
 
-从[注册监听器](GUIDE.md#reactor)走到[部分读写](GUIDE.md#partial)，再看[唤醒](GUIDE.md#waker)和[公平性](GUIDE.md#budget)。`cargo test --locked -p mini-reactor` 会用真实临时端口验证等待中的连接没有挡住下一条、二进制大样本跨多轮仍原样返回，以及参数和超时错误。
+从[注册监听器](GUIDE.md#reactor)走到[部分读写](GUIDE.md#partial)，再看[重借用](GUIDE.md#reborrow)、[唤醒](GUIDE.md#waker)和[公平性](GUIDE.md#budget)。`cargo test --locked -p mini-reactor` 会用真实临时端口验证等待中的连接没有挡住下一条、二进制大样本跨多轮仍原样返回，以及参数和超时错误。

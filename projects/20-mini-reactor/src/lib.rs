@@ -4,6 +4,7 @@
 mod echo;
 
 use echo::Echo;
+// as 只给导入的类型起别名。Reactor 收集系统事件，标准库的 Poll 表示一次任务轮询的结果。
 use mio::{Events, Interest, Poll as Reactor, Token, net::TcpListener};
 use std::{
     collections::HashMap,
@@ -44,6 +45,7 @@ pub fn serve(mut listener: TcpListener, count: usize, limit: Duration) -> io::Re
     reactor
         .registry()
         .register(&mut listener, LISTENER, Interest::READABLE)?;
+    // Events 是可复用的事件缓冲区，容量限制一次取回的事件数，与总连接数分开。
     let mut events = Events::with_capacity(128);
     let mut tasks: HashMap<Token, Echo> = HashMap::new();
     let ready = Queue::default();
@@ -51,6 +53,7 @@ pub fn serve(mut listener: TcpListener, count: usize, limit: Duration) -> io::Re
     let mut total = 0;
 
     while accepted < count || !tasks.is_empty() {
+        // Instant 用来量经过的时间。saturating_sub 在耗时超过期限时返回零，避免出现负时长。
         let left = limit.saturating_sub(start.elapsed());
         if left.is_zero() {
             return Err(io::Error::new(ErrorKind::TimedOut, "回显超时"));
@@ -104,6 +107,8 @@ pub fn serve(mut listener: TcpListener, count: usize, limit: Duration) -> io::Re
                 ready: Arc::clone(&ready),
             }));
             let mut cx = Context::from_waker(&waker);
+            // get_mut 借出的 task 已经是 &mut Echo。&mut *task 从同一位置再借一次，
+            // 把短借用按值交给 Pin::new，poll 返回后仍能用 task 访问连接。
             match Pin::new(&mut *task).poll(&mut cx) {
                 Poll::Ready(result) => {
                     total += result?;
@@ -131,6 +136,7 @@ mod tests {
 
     #[test]
     fn invalid_counts_and_deadline_fail_before_waiting() {
+        // 三组都给零时长。前两组先被参数检查拒绝，只有合法的连接数才走到超时检查。
         for (count, kind) in [
             (0, ErrorKind::InvalidInput),
             (257, ErrorKind::InvalidInput),
