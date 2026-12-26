@@ -8,6 +8,8 @@
 | 宏实现 | [builder-macro/src/lib.rs](builder-macro/src/lib.rs) | `syn` 读语法，`quote!` 根据字段列表生成代码 |
 | 展开后 | [expanded.rs](src/expanded.rs) | 手写等价实现，测试核对真实宏的行为 |
 
+**跨篇阅读**　[宏展开](../../READING.md#r-macros) · [知识速查](../../READING.md#lookup)
+
 ## 运行
 
 在仓库根目录使用 [jobs.txt](fixtures/jobs.txt)。

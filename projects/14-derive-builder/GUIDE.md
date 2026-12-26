@@ -1,5 +1,7 @@
 ## 把 `Job::builder()` 追到编译阶段
 
+**相关路线**　[宏展开][r-macros] · [符号与库速查][lookup]
+
 [调用方](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/src/jobs.rs) 中的 `!支付|错误率上升` 要变成一个 `Job<'_, &str>`。先忽略宏的实现，沿着这行输入走一次，再看哪些步骤发生在编译阶段。
 
 <a id="call"></a>
@@ -49,6 +51,8 @@ assert_eq!(ready.body.as_deref(), Some("新"));
 
 `mut self` 允许修改已经归这个方法所有的值。尾表达式 `self` 把所有权传给下一次调用。赋值给同一槽位时旧值被丢弃。整个过程没有要求 `T: Clone`。若条件分支只写 `builder.urgent(true);` 而不接回返回值，后续继续使用原来的 `builder` 就会遇到移动错误。
 
+**回看**　[05 · 谁生成解析代码，谁在运行时读数据][p05-derive]
+
 <a id="tokens"></a>
 
 ### 2　过程宏收到的到底是什么？
@@ -68,6 +72,10 @@ assert_eq!(ready.body.as_deref(), Some("新"));
 
 `defaulted` 按路径找辅助属性，用 `parse_args::<syn::Ident>()` 读取括号里的一个名字。未知或重复标记会返回 `syn::Error`。`unwrap_or_else(Error::into_compile_error)` 只在出错时调用转换函数，生成编译诊断。
 
+**回看**　[13 · 一条规则怎样重复生成字段][p13-expand]
+
+**接着读**　[18 · 构建脚本怎样编译并链接 C 代码][p18-build] · [23 · 用属性宏改写异步函数体][p23-attribute] · [23 · 过程宏怎样在编译时替换表达式][p23-function-macro]
+
 <a id="error-stages"></a>
 
 #### 同一段代码里的两个问号，分别从哪里返回？
@@ -80,6 +88,8 @@ assert_eq!(ready.body.as_deref(), Some("新"));
 | 模板里的 `self.#id.ok_or(…)?` | 运行程序，调用生成的 `build()` 时 | 对 `body`，从 `Result<T, &'static str>` 取出正文 `T` | 从 `build` 返回 `Err("缺少字段 body")`，调用者仍能处理这个值 |
 
 [宏入口的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/builder-macro/src/lib.rs) 把 `Job` 简化成两个字段。`urgent` 标上 `#[builder(default)]` 后，不设正文就调用 `build()` 会得到运行时错误，补上正文后得到 `urgent == false`。只把属性改为 `#[builder(optional)]`，编译器就会在该属性上报错，哪怕还没写任何一次 `build()` 调用。
+
+**回看**　[05 · 多种错误怎样转成同一个返回类型][p05-output]
 
 <a id="generics"></a>
 
@@ -104,11 +114,13 @@ struct Batch<T, const N: usize = 2> where T: Copy { values: [T; N] }
 
 只有标了默认值的字段需要满足 `Default`。宏取出相应的字段类型，以 `parse_quote!` 建立新的谓词，放到 `build` 方法的 `where` 子句上。例如 `Vec<T>: Default` 并不要求每个元素 `T` 实现 `Default`。这个约束在编译时检查，即使调用者每次都会主动设置这个字段，也必须成立。
 
+**回看**　[09 · 给不同方法选择够用的泛型约束][p09-bounds]
+
 <a id="expanded"></a>
 
 ### 4　看一次重复生成，再读展开版
 
-对照 [13 的声明宏重复](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/GUIDE.md#expand)。那里 `$( … ),*` 重复的是匹配到的字段，这里 `quote!` 接收一段 Rust 语法模板。`#id` 插入变量里的标识符，`#ty` 插入字段类型，`#( ... )*` 同步遍历其中使用的序列。宏循环每次把字段名、类型和初始化表达式分别存进三个向量，保证同一位置描述同一字段。
+对照 [13 的声明宏重复][p13-expand]。那里 `$( … ),*` 重复的是匹配到的字段，这里 `quote!` 接收一段 Rust 语法模板。`#id` 插入变量里的标识符，`#ty` 插入字段类型，`#( ... )*` 同步遍历其中使用的序列。宏循环每次把字段名、类型和初始化表达式分别存进三个向量，保证同一位置描述同一字段。
 
 ```text
 #(#names: ::core::option::Option<#types>,)*
@@ -128,6 +140,19 @@ urgent: ::core::option::Option<bool>,
 
 `handwritten_and_derived_agree` 同时调用手写版与派生版，对照覆盖、默认值和缺字段三条路径。宏库单元测试中的 `syn::parse_str(source)` 把字符串解析成 `DeriveInput`，再把这些语法合法但不满足本宏要求的声明交给 `expand`。例如，元组结构体 `struct X(String);` 能被 `syn` 解析，`expand` 却找不到可用作方法名的具名字段。`unwrap_err()` 断言展开失败，`contains(reason)` 再核对诊断的具体原因。
 
+**回看**　[13 · `$crate` 怎样找到定义宏的库][p13-hygiene]
+
 ### 核对依据
 
 [Rust Reference 的派生宏](https://doc.rust-lang.org/reference/procedural-macros.html#derive-macros) · [TokenStream](https://doc.rust-lang.org/proc_macro/struct.TokenStream.html) · [syn 2 的 Generics::split_for_impl](https://docs.rs/syn/2/syn/struct.Generics.html#method.split_for_impl) · [quote! 的插值与重复](https://docs.rs/quote/1/quote/macro.quote.html)
+
+[lookup]: ../../READING.md#lookup
+[p05-derive]: ../05-slowlog/GUIDE.md#derive
+[p05-output]: ../05-slowlog/GUIDE.md#output
+[p09-bounds]: ../09-lru-cache/GUIDE.md#bounds
+[p13-expand]: ../13-logmacro/GUIDE.md#expand
+[p13-hygiene]: ../13-logmacro/GUIDE.md#hygiene
+[p18-build]: ../18-rust-ffi/GUIDE.md#build
+[p23-attribute]: ../23-mini-tracing/GUIDE.md#attribute
+[p23-function-macro]: ../23-mini-tracing/GUIDE.md#function-macro
+[r-macros]: ../../READING.md#r-macros

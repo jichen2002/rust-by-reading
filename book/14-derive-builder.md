@@ -2,6 +2,8 @@
 
 派生宏如何读取字段、解释辅助属性并生成保留泛型约束的实现？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/14-derive-builder)
 
+{{#include links.md}}
+
 {{#include ../projects/14-derive-builder/GUIDE.md}}
 
 ## 对照完整源码
