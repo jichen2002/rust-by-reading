@@ -28,3 +28,4 @@
 - [mini-reactor · 等待套接字就绪](20-mini-reactor.md)
 - [mini-runtime · 让工作线程共享任务](21-mini-runtime.md)
 - [mini-service · 跨过 await 的中间件](22-mini-service.md)
+- [mini-tracing · 在异步任务之间传递上下文](23-mini-tracing.md)

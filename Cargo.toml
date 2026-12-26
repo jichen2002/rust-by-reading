@@ -24,6 +24,8 @@ members = [
     "projects/20-mini-reactor",
     "projects/21-mini-runtime",
     "projects/22-mini-service",
+    "projects/23-mini-tracing",
+    "projects/23-mini-tracing/macros",
 ]
 resolver = "3"
 

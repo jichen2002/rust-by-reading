@@ -647,6 +647,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mini-tracing"
+version = "0.1.0"
+dependencies = [
+ "mini-tracing-macros",
+ "tokio",
+]
+
+[[package]]
+name = "mini-tracing-macros"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "mini-vec"
 version = "0.1.0"
 
