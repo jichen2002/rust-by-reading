@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
-// 文件拥有文本，目录拥有按名称排序的子节点。两种节点能做的操作不同。
+// BTreeMap 按键的 Ord 顺序遍历。目录持有每个孩子的 Rc 强引用，文件则只保存文本。
 enum Contents {
     File(String),
     Directory(BTreeMap<String, Rc<Node>>),
@@ -42,12 +42,14 @@ struct Tree {
 
 impl Tree {
     fn new() -> Self {
+        // Rc::new 分配一个节点。根没有父目录，Weak::new() 构造的空弱引用无法升级。
         let root = Rc::new(Node {
             name: String::new(),
             parent: Weak::new(),
             contents: RefCell::new(Contents::Directory(BTreeMap::new())),
         });
         Self {
+            // 先为 cwd 增加一个强引用，再把原句柄移入 root 字段。两个字段起初指向同一节点。
             cwd: Rc::clone(&root),
             root,
         }
@@ -55,6 +57,7 @@ impl Tree {
 
     /// 只允许创建新节点。拒绝同名项，让输入脚本不会意外覆盖目录或旧文件。
     fn create(&self, name: &str, contents: Contents) -> Result<(), String> {
+        // matches! 里的 | 表示任选一种模式。contains 既可接收单个字符，也可接收逐字符判断的函数。
         if matches!(name, "" | "." | "..")
             || name.contains('/')
             || name.contains(char::is_whitespace)
@@ -63,6 +66,7 @@ impl Tree {
         }
         // borrow_mut 在运行时取得独占借用。返回时守卫释放，下一条命令可以重新借。
         let mut current = self.cwd.contents.borrow_mut();
+        // 先通过 RefMut 解引用，再借出 &mut Contents。匹配后 children 是 &mut BTreeMap<String, Rc<Node>>。
         let Contents::Directory(children) = &mut *current else {
             return Err("当前节点不是目录".into());
         };
@@ -71,6 +75,7 @@ impl Tree {
         }
         let child = Rc::new(Node {
             name: name.to_owned(),
+            // downgrade 生成弱引用，不增加父节点的强计数，不会靠这条回边留住整棵树。
             parent: Rc::downgrade(&self.cwd),
             contents: RefCell::new(contents),
         });
@@ -82,6 +87,7 @@ impl Tree {
     fn cd(&mut self, name: &str) -> Result<(), String> {
         let next = match name {
             "/" => Rc::clone(&self.root),
+            // upgrade 尝试取回 Option<Rc<Node>>。只有得到 None，才调用闭包再取一份根句柄。
             ".." => self
                 .cwd
                 .parent
@@ -101,6 +107,7 @@ impl Tree {
     fn pwd(&self) -> String {
         let mut names = Vec::new();
         let mut node = Rc::clone(&self.cwd);
+        // 每一步只在成功取得父节点时执行。根的 upgrade() 返回 None，因此根的空名字不会入列。
         while let Some(parent) = node.parent.upgrade() {
             names.push(node.name.clone());
             node = parent;
@@ -109,12 +116,16 @@ impl Tree {
         format!("/{}", names.join("/"))
     }
 
-    /// 写操作无输出，读操作返回一行。write 的第二个空格之后全部作为内容。
+    /// Ok(None) 表示命令成功但不输出，Ok(Some(text)) 交出一行，Err 终止会话。
+    /// write 的第二个空格之后全部作为内容。
     fn execute(&mut self, line: &str) -> Result<Option<String>, String> {
+        // split_once 在第一个空格处拆成两个 &str。没有空格时，unwrap_or 直接采用备用元组。
         let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
         match verb {
             "mkdir" => self.create(arg, Contents::Directory(BTreeMap::new()))?,
             "write" => {
+                // ok_or 把缺少分隔空格的 None 变成 Err(&str)。? 在失败分支通过 From<&str> 生成 String。
+                // 空格存在时即使正文为空也会得到 Some((name, ""))，此时继续创建文件。
                 let (name, text) = arg.split_once(' ').ok_or("write 需要名称和内容")?;
                 self.create(name, Contents::File(text.to_owned()))?;
             }
@@ -126,6 +137,7 @@ impl Tree {
                 let Contents::File(text) = &*contents else {
                     return Err(format!("{arg} 不是文件"));
                 };
+                // text 是 &String。复制文件内容，等局部守卫释放后，调用者仍能拿到这一行。
                 return Ok(Some(text.clone()));
             }
             "ls" if line == "ls" => {
@@ -133,6 +145,8 @@ impl Tree {
                 let Contents::Directory(children) = &*contents else {
                     return Err("当前节点不是目录".into());
                 };
+                // keys 按键序借出 &String，map 转成 &str，collect 收齐为 Vec<&str>。
+                // 最后的 join 在守卫仍有效时把借来的名字拼成独立的 String。
                 let names: Vec<_> = children.keys().map(String::as_str).collect();
                 return Ok(Some(names.join(" ")));
             }
@@ -150,6 +164,8 @@ pub fn replay(input: &str) -> Result<String, String> {
         if line.is_empty() {
             continue;
         }
+        // map_err 只给失败补行号。? 解开外层 Result，if let 再对内层 Option 匹配。
+        // 即使 text 是空字符串，Some 也要输出换行，只有 None 不追加任何内容。
         if let Some(text) = tree
             .execute(line)
             .map_err(|e| format!("第 {} 行，{e}", index + 1))?
@@ -171,7 +187,9 @@ mod tests {
         tree.execute("mkdir notes").unwrap();
         tree.cd("notes").unwrap();
         let child = Rc::clone(&tree.cwd);
+        // ptr_eq 比较两份强引用是否指向同一分配，节点本身无须实现 PartialEq。
         assert!(Rc::ptr_eq(&child.parent.upgrade().unwrap(), &tree.root));
+        // child 仍有自己的强引用，父节点失去最后一份强引用后，孩子的弱引用就无法升级。
         drop(tree);
         assert!(child.parent.upgrade().is_none());
         assert_eq!(child.name, "notes");
@@ -180,6 +198,7 @@ mod tests {
     #[test]
     fn runtime_borrow_ends_when_the_guard_drops() {
         let tree = Tree::new();
+        // cwd 和 root 指向同一节点。try_borrow_mut 用 Err 报告冲突，便于检查释放前后两种结果。
         let shared = tree.cwd.contents.borrow();
         assert!(tree.root.contents.try_borrow_mut().is_err());
         drop(shared);

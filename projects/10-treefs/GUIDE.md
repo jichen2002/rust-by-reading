@@ -6,7 +6,7 @@
 
 ### 1　父子关系为什么有两个类型？
 
-先读 `Contents::Directory(BTreeMap<String, Rc<Node>>)`。按名字查找得到一个子节点的强引用句柄。用有序映射使 `ls` 可以按键的顺序遍历，无需再对名称排序。文件变体只存 `String`，不能在其中插入孩子。
+先读 `Contents::Directory(BTreeMap<String, Rc<Node>>)`。映射持有子节点的强引用句柄，查找命中时先借出这份句柄，再由 `Node::child` 克隆一份。用有序映射使 `ls` 可以按键的顺序遍历，无需再对名称排序。文件变体只存 `String`，不能在其中插入孩子。
 
 `Rc<T>` 通过非原子引用计数让多个持有者共享堆上的同一个 `T`。`Rc::clone(&root)` 新建一个句柄，底层节点无需实现 `Clone`。与普通的 `&Node` 相比，这个句柄本身就可以让节点保持存活。把每条命令执行完、临时变量释放后的强引用数列出来。
 
@@ -74,6 +74,37 @@ assert_eq!(*a.borrow(), 1);
 `pwd` 每次向上升级一次弱引用，按叶到根的顺序复制名字，最后反转并连接。`ls` 的 `keys().map(String::as_str)` 惰性地产生借来的名称，`collect` 收集为 `Vec<&str>`。`join` 在共享守卫释放前组装出独立的 `String`。这两种输出都可以离开目录继续存在。
 
 这棵树只供单线程使用。引用计数没有跨线程同步，`RefCell` 也没有让另一条线程等候的锁。所有文件内容和命令输出留在内存，适合短会话。
+
+<a id="execute"></a>
+
+### 4　为什么一次命令要返回两层结果？
+
+`Tree::execute` 要分别回答“命令执行成功了吗”和“有没有一行要输出”。`Result<Option<String>, String>` 最外层决定是否继续处理脚本，内层只在成功时出现。下面三行从空树开始依次执行。
+
+| 命令 | `execute` 的返回值 | `replay` 的下一步 |
+|---|---|---|
+| `mkdir notes` | `Ok(None)` | 目录已创建，报告不变 |
+| `ls` | `Ok(Some(String::from("notes")))` | 在内存报告中追加 `"notes\n"` |
+| `write todo` | `Err(String::from("write 需要名称和内容"))` | 加上第 3 行的位置，提前返回，先前的报告也不会写到标准输出 |
+
+`replay` 先用 `map_err` 给失败补行号，`?` 成功时取出的类型是 `Option<String>`。接着 `if let Some(text)` 只处理需要输出的命令。空目录执行 `ls` 时得到 `Some(String::new())`，依然要输出一个换行。[`siblings_and_nested_paths_are_independent` 测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/src/tree.rs) 对比了这两种情形。
+
+#### 写入空文本和漏写分隔空格有什么区别？
+
+比较 `"write todo"` 和 `"write todo "`，第二个命令末尾多一个空格。`line.split_once(' ')` 已经把动词和剩余参数分开，`write` 分支再对参数做一次相同的切分。下面只保留切分步骤，名字和正文都借自 `arg`。
+
+```rust
+fn parts(arg: &str) -> Result<(&str, &str), String> {
+    let (name, text) = arg.split_once(' ').ok_or("write 需要名称和内容")?;
+    Ok((name, text))
+}
+
+assert_eq!(parts("todo"), Err(String::from("write 需要名称和内容")));
+assert_eq!(parts("todo "), Ok(("todo", "")));
+assert_eq!(parts("todo  阅读 Rust"), Ok(("todo", " 阅读 Rust")));
+```
+
+`split_once` 产出 `Option<(&str, &str)>`。`ok_or` 接收错误字面量，得到 `Result<(&str, &str), &'static str>`。失败时，`?` 在这里通过 `From<&str> for String` 把错误转换成函数约定的 `String`，对照 [05 把 `?` 展开成 `match` 后的错误转换](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#output)。成功时只拆出两个切片，`Tree::execute` 到 `text.to_owned()` 才为文件内容创建独立的字符串。
 
 ### 核对依据
 

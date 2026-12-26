@@ -51,6 +51,6 @@ notes
 
 ## 阅读入口
 
-[强引用与弱引用](GUIDE.md#owners) · [运行时借用](GUIDE.md#borrow) · [切换目录](GUIDE.md#walk)
+[强引用与弱引用](GUIDE.md#owners) · [运行时借用](GUIDE.md#borrow) · [切换目录](GUIDE.md#walk) · [命令返回的两层结果](GUIDE.md#execute)
 
 `cargo test --locked -p treefs` 会额外保留一个子节点再释放整棵树，验证弱引用确实失效。
