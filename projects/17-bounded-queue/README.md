@@ -4,6 +4,8 @@
 
 [队列实现和并发测试](src/lib.rs) · [应用入口](src/main.rs) · [导读](GUIDE.md) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[生命周期](../../READING.md#r-lifetime) · [线程与关闭](../../READING.md#r-threads) · [知识速查](../../READING.md#lookup)
+
 ## 用一个槽传五条记录
 
 从仓库根目录运行。唯一的命令行参数是容量。

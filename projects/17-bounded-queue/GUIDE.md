@@ -1,5 +1,7 @@
 ## 一个空位如何让生产者继续？
 
+**相关路线**　[生命周期][r-lifetime] · [线程与关闭][r-threads] · [符号与库速查][lookup]
+
 从仓库根目录运行 `cargo run -q -p bounded-queue -- 1 < projects/17-bounded-queue/fixtures/latency.txt`。主线程先读 `api 24`，再读 `db 80`。容量为 1，第二次 `push` 有可能必须等待。追踪这条路径就能看清锁、条件变量和原子计数各自保护什么。
 
 <a id="wait"></a>
@@ -27,6 +29,10 @@
 | `pop` | 未关闭且为空 | 有值就移走队首，空且关闭时返回 `None` |
 
 两个条件变量分别服务于等空位的生产者和等数据的消费者。入队只需提醒一位消费者，出队只需提醒一位生产者。通知到达前若已经有其他线程观察到新状态，醒来的线程也会重新判断。这里没有保证谁先被唤醒。
+
+**回看**　[06 · 等待接收时谁还持有锁][p06-queue]
+
+**接着读**　[19 · 第一次轮询怎样安排下一次执行][p19-yield-once] · [21 · 空闲线程从哪里取下一份工作][p21-steal]
 
 <a id="guard-lifetime"></a>
 
@@ -78,6 +84,8 @@ impl Gate {
 
 根据[方法的生命周期省略规则](https://doc.rust-lang.org/reference/lifetime-elision.html)，输出的 `'_` 会跟随 `&self`。可 `cv.wait(guard).unwrap()` 交回的守卫仍然借用原来的锁，调用者完全可以传入一个比 `&self` 借用期更短的守卫。编译器因此在这条尾表达式上报告 `lifetime may not live long enough`。显式命名 `'a` 把输入、输出两个守卫关联起来，同时允许接收者和条件变量各有自己的借用期。
 
+**回看**　[16 · 对象被取走后，池为什么还要活着][p16-lifetime]
+
 <a id="close"></a>
 
 ### 2. 为什么不能在生产结束时立即使用 `?`？
@@ -96,13 +104,15 @@ impl Gate {
 
 多个生产者共用队列时，通常由协调方等所有生产者都结束后再关闭。测试用内层 `thread::scope` 等写入者结束，外层的两个消费者同时持续排空队列，避免队满时无人取走数据。
 
+**回看**　[06 · 先断开发送端，再逐个等待线程][p06-shutdown] · [08 · 停止接收请求后怎样排空队列][p08-shutdown]
+
 <a id="send"></a>
 
 ### 3. 共享队列，转移样本
 
 `Sample` 是 `(String, u64)` 的类型别名。服务名从当前行借出来，只在解析时有效，`name.to_owned()` 将它变成独立的 `String`。之后从生产者到队列、再到消费者都按值移动。`BTreeMap::entry(name).or_insert(ms)` 根据服务名找到或建立一个位置，返回 `&mut u64`。`*peak = (*peak).max(ms)` 读出旧峰值，再通过同一可变引用写回较大的值。汇总表只归消费者持有，不必额外加锁。
 
-`Send` 表示值可以安全地跨线程转交。`Sync` 表示共享引用可以安全地跨线程传递，即 `&T: Send`。本例通过 `thread::scope` 共享对栈上队列的借用，作用域保证线程结束前队列仍然有效。若要让线程独立于这个作用域存活，可以回看 [06 用 `Arc` 共同拥有队列的方式](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/GUIDE.md#queue)。
+`Send` 表示值可以安全地跨线程转交。`Sync` 表示共享引用可以安全地跨线程传递，即 `&T: Send`。本例通过 `thread::scope` 共享对栈上队列的借用，作用域保证线程结束前队列仍然有效。若要让线程独立于这个作用域存活，可以回看 [06 用 `Arc` 共同拥有队列的方式][p06-queue]。
 
 当 `T: Send` 时，`VecDeque<T>` 和包含它的 `State<T>` 可以跨线程转交。标准库让 `Mutex<State<T>>` 在这个条件下具备 `Sync`，因为每个持锁者独占内部值。`BoundedQueue<T>` 的其余字段也都支持线程共享。编译器据此自动推导，无须手写 `unsafe impl`。下面用能移动但不能直接共享的 `Cell` 检查这个区别。
 
@@ -123,6 +133,8 @@ fn can_share<T: Sync>() {}
 can_share::<Cell<u64>>();
 ```
 
+**回看**　[15 · `PhantomData<T>` 传达什么所有权信息][p15-marker]
+
 <a id="ordering"></a>
 
 ### 4. 哪一次读取可以用 Relaxed？
@@ -135,14 +147,30 @@ can_share::<Cell<u64>>();
 
 单元测试用计数把关闭安排到写入者已经等空位之后。即使测试正好看到计数增加、写入者还没进入 `Condvar::wait`，测试的 `close` 也必须先拿到同一把锁，因此无法在检查条件与正式等待之间抢先完成关闭。
 
+**对照阅读**　[15 · 用计数器核对每个元素的析构次数][p15-drop-count] · [21 · 唤醒早于 `Pending` 时怎样记录][p21-states]
+
 <a id="consumers"></a>
 
 #### 两个消费者怎样证明没有漏取和重复取？
 
-`concurrent_consumers_receive_each_item_exactly_once` 里的 `std::iter::from_fn(|| queue.pop())` 每次被索取时调用一次 `pop`。开放队列暂时为空会阻塞，只有关闭且排空才会得到 `None`，因此 `collect::<Vec<_>>()` 可以把每条线程实际拿到的值全部保留。可对照 [11 的 next 与结束条件](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/GUIDE.md#next)。
+`concurrent_consumers_receive_each_item_exactly_once` 里的 `std::iter::from_fn(|| queue.pop())` 每次被索取时调用一次 `pop`。开放队列暂时为空会阻塞，只有关闭且排空才会得到 `None`，因此 `collect::<Vec<_>>()` 可以把每条线程实际拿到的值全部保留。可对照 [11 的 next 与结束条件][p11-next]。
 
 测试把 `0..100` 和 `100..200` 交给不同生产者。两条消费者线程的结果可能长短悬殊，也可能交错出现。主线程用 `extend` 合并两个向量，`sort_unstable` 原地排序后逐项比较 `0..200`。只检查长度会漏掉“少了 42、却多取一次 43”这样的错误。排序后的比较能发现它，但不能据此推断不同线程获得锁的顺序。
 
 ### 核对依据
 
 [Condvar::wait](https://doc.rust-lang.org/std/sync/struct.Condvar.html#method.wait) · [Mutex](https://doc.rust-lang.org/std/sync/struct.Mutex.html) · [Sync](https://doc.rust-lang.org/std/marker/trait.Sync.html) · [作用域线程](https://doc.rust-lang.org/std/thread/fn.scope.html) · [原子内存序](https://doc.rust-lang.org/std/sync/atomic/enum.Ordering.html)
+
+[lookup]: ../../READING.md#lookup
+[p06-queue]: ../06-pargrep/GUIDE.md#queue
+[p06-shutdown]: ../06-pargrep/GUIDE.md#shutdown
+[p08-shutdown]: ../08-kvserve/GUIDE.md#shutdown
+[p11-next]: ../11-iterkit/GUIDE.md#next
+[p15-drop-count]: ../15-mini-vec/GUIDE.md#drop-count
+[p15-marker]: ../15-mini-vec/GUIDE.md#marker
+[p16-lifetime]: ../16-object-pool/GUIDE.md#lifetime
+[p19-yield-once]: ../19-mini-executor/GUIDE.md#yield-once
+[p21-states]: ../21-mini-runtime/GUIDE.md#states
+[p21-steal]: ../21-mini-runtime/GUIDE.md#steal
+[r-lifetime]: ../../READING.md#r-lifetime
+[r-threads]: ../../READING.md#r-threads

@@ -2,6 +2,8 @@
 
 线程间可见性由什么保证？队列满、空和关闭时会发生什么？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/17-bounded-queue)
 
+{{#include links.md}}
+
 {{#include ../projects/17-bounded-queue/GUIDE.md}}
 
 ## 对照完整源码
