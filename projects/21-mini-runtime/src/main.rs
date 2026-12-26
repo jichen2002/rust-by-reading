@@ -7,6 +7,8 @@ use std::io::{self, BufRead, Write};
 async fn sum(values: Vec<u64>) -> u128 {
     let mut total = 0;
     for value in values {
+        // from 无损地把每个 u64 扩成 u128 再累加。按值遍历已接管向量，
+        // 暂停时 Future 要保存当前总和与尚未遍历完的迭代器。
         total += u128::from(value);
         YieldOnce::default().await;
     }
@@ -15,6 +17,7 @@ async fn sum(values: Vec<u64>) -> u128 {
 
 fn main() -> io::Result<()> {
     let mut runtime = Runtime::new(2)?;
+    // 下方 push 的二元组决定了元素类型 (String, std::sync::mpsc::Receiver<u128>)。
     let mut replies = Vec::new();
     for (index, line) in io::stdin().lock().lines().enumerate() {
         let line = line?;
@@ -25,11 +28,16 @@ fn main() -> io::Result<()> {
                 format!("第 {} 行需要批次名和非负整数", index + 1),
             )
         };
+        // ok_or_else 在没有首项时才调用 invalid。闭包仅共享借用 index，
+        // 因而可以被复制给这个按值接收闭包的方法，后续错误分支仍能调用它。
         let name = fields.next().ok_or_else(invalid)?.to_owned();
+        // 把 parse 函数本身传给 map。collect 按需解析剩余字段，
+        // 碰到第一个 ParseIntError 就停止，map_err 将它换成带行号的 io::Error。
         let values = fields
             .map(str::parse::<u64>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|_| invalid())?;
+        // 只有批次名时没有解析失败，collect 返回 Ok(空向量)，还要检查至少有一个数字。
         if values.is_empty() {
             return Err(invalid());
         }

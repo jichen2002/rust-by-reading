@@ -44,6 +44,7 @@ impl State {
             return Some(id);
         }
         for step in 1..self.queues.len() {
+            // % 取余让编号越过末尾后回到 0。step 不取队列总数，避免再查自己的队列。
             let other = (worker + step) % self.queues.len();
             if let Some(id) = self.queues[other].pop_back() {
                 return Some(id);
@@ -70,6 +71,7 @@ impl Wake for Ticket {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
+        // Weak::upgrade 在仍有强引用时返回 Some(Arc<Shared>)，否则通知已经无处可送。
         let Some(shared) = self.shared.upgrade() else {
             return;
         };
@@ -114,6 +116,7 @@ impl Runtime {
         }
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
+                // vec![值; 数量] 用 Clone 构造重复元素。这里各自拥有空队列，互不共享。
                 queues: vec![VecDeque::new(); size],
                 tasks: HashMap::new(),
                 closing: false,
@@ -128,6 +131,8 @@ impl Runtime {
         };
         for index in 0..size {
             let shared = Arc::clone(&runtime.shared);
+            // Builder::spawn 将线程创建失败表示为 io::Error。成功才把 JoinHandle<()> 存入
+            // workers。中途遇到 ? 提前返回时，已构造的 runtime 仍会走 Drop。
             runtime
                 .workers
                 .push(thread::Builder::new().spawn(move || worker(index, shared))?);
@@ -175,6 +180,7 @@ fn claim(shared: &Shared, index: usize) -> Option<(usize, Job)> {
             task.home = index;
             return Some((id, task.future.take().expect("就绪任务持有 Future")));
         }
+        // wait 接管 MutexGuard，等待时释放锁，返回时重新持锁。唤醒后要重查关闭标志和队列。
         state = shared.ready.wait(state).unwrap();
     }
     None
@@ -199,6 +205,7 @@ fn worker(index: usize, shared: Arc<Shared>) {
             drop(state);
             return;
         }
+        // matches! 用模式检查嵌套的 Result 和 Poll，只有正常返回 Pending 才能重新保存任务。
         if matches!(outcome, Ok(Poll::Pending)) {
             let task = state.tasks.get_mut(&id).expect("任务尚未完成");
             task.future = Some(future);
@@ -228,6 +235,7 @@ impl Drop for Runtime {
         };
         self.shared.ready.notify_all();
         drop(remaining);
+        // drain(..) 借用向量并移出全部句柄，让 join 按值接收每个 JoinHandle。
         for worker in self.workers.drain(..) {
             // 已经在 poll 的任务要等本次调用返回，无法强制抢占阻塞的用户代码。
             let _ = worker.join();

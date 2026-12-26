@@ -6,6 +6,16 @@
 
 ### 1. 从 sum(values) 到任务表
 
+先跟着 [`main.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/src/main.rs) 把 `api 24 312 160` 分成两部分。`fields.next().ok_or_else(invalid)?` 取出第一个词，`to_owned()` 让主线程保留一个独立的 `String`。剩余的词按下面的顺序变成数字。
+
+| 表达式 | 类型 | 发生的事 |
+|---|---|---|
+| `fields.map(str::parse::<u64>)` | 每项为 `Result<u64, std::num::ParseIntError>` 的迭代器 | 传入函数项，等下一步索取元素时，才依次用每个 `&str` 调用 `parse` |
+| `.collect::<Result<Vec<_>, _>>()` | `Result<Vec<u64>, std::num::ParseIntError>` | 全部成功得到 `Ok(vec![24, 312, 160])`，遇到第一个错误就停止 |
+| `.map_err(…)?` | `Vec<u64>` | 失败时忽略原解析错误，生成带行号的 `io::Error` 并从 `main` 返回 |
+
+对于单独一行 `api`，没有词可供解析，也没有解析错误。收集成功后，`values.is_empty()` 才把这一行判为无效。对照 [05 中保留错误与跳过错误的区别](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#map)，这里不能跳过坏数字，否则会把不完整的总和当成正常结果。
+
 看看 `main.rs` 中的 `async fn sum(values: Vec<u64>) -> u128`。调用 `sum(values)` 就把向量移进一个具体的、由编译器生成的 Future。函数体暂时还没开始累加。`-> u128` 描述的是异步计算完成时的结果，调用表达式本身产生的类型实现了 `Future<Output = u128>`。
 
 `Runtime::spawn<F>` 接管这个 Future 并返回 `Receiver<F::Output>`。约束里的 `F: Future + Send + 'static` 要求它可以在线程间转交且不依赖短期借用。`F::Output: Send + 'static` 对送回主线程的值单独提出约束。此次调用的 `F::Output` 就是 `u128`。
@@ -120,7 +130,7 @@ assert_eq!(rx.recv(), Ok(7));
 
 关键的先后由同一把调度锁决定。一次唤醒与一次 `Pending` 的写回无论谁先得到锁，都有对应分支。唤醒先到就留下 `Notified`，写回先到就留下 `Idle` 等待唤醒。两条路径最后各有一次可运行机会。`Option<Job>::take` 又在锁内把表中的指针换成 `None`，保证同一时刻只有一个工作线程拿着它。
 
-`src/tests.rs` 让第一轮轮询发出句柄，然后等待放行。主线程连续唤醒同一任务 32 次，在放行前还验证了另一条线程能完成独立任务。放行后这个 Future 总共只被轮询两次。另一项测试用单线程先执行一个后续任务，证明第一次 `Pending` 已经写回，才从外部唤醒原任务。这两个测试分别覆盖提前和延后到达的通知。
+[`src/tests.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/src/tests.rs) 用 [`poll_fn`](https://doc.rust-lang.org/std/future/fn.poll_fn.html) 把一个闭包包装成 Future。第一轮轮询发送 `(ThreadId, Waker)` 给测试线程，随后通过另一条通道等待放行。测试在这里故意阻塞工作线程，便于观测 `Running` 状态。测试线程连续唤醒同一任务 32 次，在放行前还验证了另一条线程能完成独立任务。放行后这个 Future 总共只被轮询两次。另一项测试用单线程先执行一个后续任务，证明第一次 `Pending` 已经写回，才从外部唤醒原任务。这两个测试分别覆盖提前和延后到达的通知。
 
 <a id="steal"></a>
 
@@ -130,7 +140,7 @@ assert_eq!(rx.recv(), Ok(7));
 
 领取时 `home` 更新为当前线程编号。若任务再次就绪，会回到刚才执行它的线程对应的队列。这里的“本地”指优先服务和回放的位置，队列本身仍可从其他线程访问。窃取改变了任务归属，无法保证它每次都由同一条线程处理。
 
-所有队列和任务表都在同一把 `Mutex` 下，因此领取、改变任务状态和入队操作互斥。检查所有队列都为空时，`Condvar::wait` 释放这把锁并进入等待，返回后重新检查。最坏情况下要检查一圈队列。这样的锁便于说明正确性，线程数增加后也会带来争用。
+所有队列和任务表都在同一把 `Mutex` 下，因此领取、改变任务状态和入队操作互斥。检查所有队列都为空时，`Condvar::wait` 释放这把锁并进入等待，返回后重新检查。可回看 [17 的条件变量等待循环](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#wait)，这里唤醒并不保证刚入队的任务还没被其他线程取走。最坏情况下要检查一圈队列。这样的锁便于说明正确性，线程数增加后也会带来争用。
 
 真正的 `poll` 发生在锁外。若持有调度锁调用 `poll`，`YieldOnce` 同步唤醒自己时会再次请求同一把锁，执行就无法正常向前推进。锁外调用也使不同任务可以并行计算。当前任务只有在 `poll` 主动返回后才能交出线程，工作窃取拿不到别的线程正在执行的那一次 `poll`。
 
@@ -138,7 +148,7 @@ assert_eq!(rx.recv(), Ok(7));
 
 ### 5. 结果、关闭和异常
 
-`main` 的 `replies` 保存批次名和接收端。按输入顺序调用 `recv` 可以得到稳定的输出顺序，这个阻塞发生在主线程。工作线程中的 `poll` 应尽快返回，等待外部 IO 时应登记唤醒句柄并交出执行机会。此例没有提供 IO 驱动，`YieldOnce` 的自唤醒只用于观察调度。
+`main` 的 `replies` 类型为 `Vec<(String, std::sync::mpsc::Receiver<u128>)>`。每登记一批，工作线程就有机会开始计算。即使后续输入出错也不能假设前一批没有执行。此时仍能保证不输出半份报告，因为程序只在全部输入合法后才进入写出循环。按输入顺序调用 `recv` 可以得到稳定的输出顺序，这个阻塞发生在主线程。工作线程中的 `poll` 应尽快返回，等待外部 IO 时应登记唤醒句柄并交出执行机会。此例没有提供 IO 驱动，`YieldOnce` 的自唤醒只用于观察调度。
 
 - **正常完成。** 外层异步块先发送结果，再返回 `Ready(())`。执行器移除任务表项。即使主线程提前放弃接收，结果发送失败也只会丢弃该值。
 - **轮询 panic。** 在使用栈展开的构建中，`catch_unwind` 捕获本次轮询的异常。`AssertUnwindSafe` 表达本实现的选择，出错的 Future 直接丢弃，绝不会从中间状态继续执行。例如用户 Future 在 `future.await` 中 panic，外层异步块没能发送结果。这里要分开看两个信号。发送端被释放、通道内没有结果时，`recv` 报告断开。工作线程则在捕获 panic 后重新加锁，在正常运行时移除任务表项，在关闭时由关闭流程清空任务表。接收端仅凭断开错误无法判断表项何时被移除。panic 钩子仍可能输出诊断。这里不保证处理析构函数再次 panic、进程中止或永不返回的代码。

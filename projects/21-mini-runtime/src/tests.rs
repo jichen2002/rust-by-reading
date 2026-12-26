@@ -24,10 +24,14 @@ fn local_first_then_steal_from_the_other_end() {
 #[test]
 fn concurrent_wakes_during_poll_schedule_one_more_turn_without_reentry() {
     let mut runtime = Runtime::new(2).unwrap();
+    // 第一条通道把工作线程 ID 和 Waker 交给测试，第二条用 () 放行工作线程。
+    // 超时只防止出错时永久卡住，先后顺序靠发送与接收建立。
     let (entered, first) = mpsc::channel();
     let (release, gate) = mpsc::channel();
     let calls = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&calls);
+    // poll_fn 把闭包变成 Future，每轮轮询把当前 &mut Context 交给它。
+    // fetch_add 返回相加前的值，所以第一轮是 0。Relaxed 只用于计数，交错顺序由通道控制。
     let result = runtime.spawn(poll_fn(move |cx| {
         let round = count.fetch_add(1, Ordering::Relaxed);
         if round == 0 {
@@ -72,6 +76,7 @@ fn an_idle_future_can_be_woken_by_an_external_thread() {
     let ticket = recv.recv_timeout(TIMEOUT).unwrap();
     // 仅有一条工作线程。它开始下一个任务时，前一次 Pending 已经写回任务表。
     runtime.spawn(async {}).recv_timeout(TIMEOUT).unwrap();
+    // try_recv 不等待。Empty 表示尚无结果但发送端还在，与关闭测试中的 Disconnected 不同。
     assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
     ticket.wake();
     assert_eq!(result.recv_timeout(TIMEOUT).unwrap(), 42);
@@ -83,6 +88,7 @@ fn shutdown_cancels_idle_tasks_and_makes_stale_wakers_harmless() {
     let (send, recv) = mpsc::channel();
     let pending = runtime.spawn(poll_fn(move |cx| {
         send.send(cx.waker().clone()).unwrap();
+        // 没有 Ready(value) 可供推断，显式把这个 Future 的最终输出类型定为 ()。
         Poll::<()>::Pending
     }));
     let waker = recv.recv_timeout(TIMEOUT).unwrap();
