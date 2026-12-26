@@ -12,6 +12,7 @@ members = [
     "projects/09-lru-cache",
     "projects/10-treefs",
     "projects/11-iterkit",
+    "projects/12-middleware",
 ]
 resolver = "3"
 

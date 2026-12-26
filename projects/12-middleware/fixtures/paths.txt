@@ -1,0 +1,4 @@
+/public
+/api/青山
+/api/blue
+/api/red
