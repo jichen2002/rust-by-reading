@@ -1,5 +1,7 @@
 ## 从一条慢请求读懂声明宏
 
+**相关路线**　[宏展开][r-macros] · [符号与库速查][lookup]
+
 输入 `/search 500`。[main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/src/main.rs) 已经取得 `path: &str` 和 `ms: u64`。接下来这一行里，没有名为 `route` 的变量，也没有把 `Warn` 引进当前作用域。为什么程序仍然能编译？
 
 ```text
@@ -46,6 +48,8 @@ logmacro::emit(
 
 模板里的 `$( … ),*` 对每一对捕获结果生成一个元组，中间用逗号连接。`stringify!(route)` 取标识符的文本拼写，结果为 `&'static str`。这一步完全不要求有叫 `route` 的变量。`&(path)` 借的是一个 `&str`，`&(ms)` 借的是 `u64`。把它们都转为 `&dyn Display`，才能放进同一种元组组成的数组。调用 `emit` 时，数组的引用再转换成切片。若没有字段，空数组也能从形参获得目标类型。
 
+**对照阅读**　先看[05 · 使用派生宏的一端][p05-derive]，再看[14 · 过程宏怎样读取输入][p14-tokens]和[14 · 实际生成的方法][p14-expanded]。如果只想替换一个表达式，读[23 · 在编译时处理名称][p23-function-macro]。
+
 <a id="fields-json"></a>
 
 #### 从字段切片到 JSON 数组
@@ -58,6 +62,8 @@ logmacro::emit(
 | 闭包参数 `(key, value)` | `key: &&str`，`value: &&dyn Display` | 模式匹配借来的元组，编译器按引用绑定各字段 |
 | `(*key, value.to_string())` | `(&str, String)` | 复制字段名引用。标准库给实现 `Display` 的类型提供 `ToString`，格式化时由具体字段值决定显示内容 |
 | `collect()` | `Vec<(&str, String)>` | 左边的 `Vec<_>` 指定容器，元素类型从闭包返回值推出。到这里才开始遍历，重名字段也保留 |
+
+**回看**　[05 · 多种错误怎样转成同一个返回类型][p05-output]
 
 <a id="reborrow"></a><a id="p13-reborrow"></a>
 
@@ -93,9 +99,11 @@ writeln!(out).unwrap(); // E0382，out 已移入 put
 assert_eq!(bytes, b"[]\n");
 ```
 
-`to_writer` 的第二个参数借用三元组。`pairs` 移进元组，所有字段值都已经是字符串，所以耗时也带引号。编码器返回 `Result<(), serde_json::Error>`。遇到错误时，`?` 借助该库提供的 `From<serde_json::Error> for io::Error` 转换并提前返回，和 [05 的错误转换](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#output) 一样要看外层函数的返回类型。成功时才执行 `writeln!(out)`，这次直接得到 `io::Result<()>`。测试 `writer_failure_is_returned` 故意提供只有两个字节的切片，验证写不下时错误会交还调用者。
+`to_writer` 的第二个参数借用三元组。`pairs` 移进元组，所有字段值都已经是字符串，所以耗时也带引号。编码器返回 `Result<(), serde_json::Error>`。遇到错误时，`?` 借助该库提供的 `From<serde_json::Error> for io::Error` 转换并提前返回，和 [05 的错误转换][p05-output] 一样要看外层函数的返回类型。成功时才执行 `writeln!(out)`，这次直接得到 `io::Result<()>`。测试 `writer_failure_is_returned` 故意提供只有两个字节的切片，验证写不下时错误会交还调用者。
 
 [集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/tests/events.rs) 用会改变计数器的 `next()` 连续生成两个字段值，再用普通函数直接写出期望日志。每个 `$value` 在展开模板中仅出现一次，因此两次计数恰好得到 1 和 2。宏也可以把一个表达式展开两次，那时带副作用的调用就会执行两遍。
+
+**对照阅读**　[08 · 给读取加上限后怎样继续用原读取器][p08-read-limit] · [20 · 再借用一次，保留原来的任务引用][p20-reborrow]
 
 <a id="hygiene"></a>
 
@@ -121,4 +129,16 @@ assert_eq!(count, 7);
 
 这种宏适合由调用者直接列出字段的场景。如果希望读取整个结构体、辨别字段属性并生成一批方法，下一篇会用过程宏来处理语法树。
 
+**接着读**　[14 · 对照 `quote!` 和手写展开版][p14-expanded]
+
 核对 [声明宏的片段与重复](https://doc.rust-lang.org/reference/macros-by-example.html#repetitions)、[宏卫生](https://doc.rust-lang.org/reference/macros-by-example.html#hygiene)、[stringify!](https://doc.rust-lang.org/std/macro.stringify.html) 与 [JSON 写出接口](https://docs.rs/serde_json/latest/serde_json/fn.to_writer.html)。
+
+[lookup]: ../../READING.md#lookup
+[p05-derive]: ../05-slowlog/GUIDE.md#derive
+[p05-output]: ../05-slowlog/GUIDE.md#output
+[p08-read-limit]: ../08-kvserve/GUIDE.md#read-limit
+[p14-expanded]: ../14-derive-builder/GUIDE.md#expanded
+[p14-tokens]: ../14-derive-builder/GUIDE.md#tokens
+[p20-reborrow]: ../20-mini-reactor/GUIDE.md#reborrow
+[p23-function-macro]: ../23-mini-tracing/GUIDE.md#function-macro
+[r-macros]: ../../READING.md#r-macros

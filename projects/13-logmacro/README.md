@@ -4,6 +4,8 @@
 
 [宏与写入函数](src/lib.rs) · [调用处](src/main.rs) · [中文导读](GUIDE.md) · [展开对照测试](tests/events.rs)
 
+**跨篇阅读**　[宏展开](../../READING.md#r-macros) · [知识速查](../../READING.md#lookup)
+
 ## 观察两条日志
 
 从根目录执行 `cargo run -q -p logmacro < projects/13-logmacro/fixtures/access.txt`。[输入](fixtures/access.txt) 每行依次是路径和毫秒数。
