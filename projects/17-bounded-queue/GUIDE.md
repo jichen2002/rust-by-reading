@@ -28,11 +28,61 @@
 
 两个条件变量分别服务于等空位的生产者和等数据的消费者。入队只需提醒一位消费者，出队只需提醒一位生产者。通知到达前若已经有其他线程观察到新状态，醒来的线程也会重新判断。这里没有保证谁先被唤醒。
 
+#### 等待结束后，守卫借用的是哪把锁？
+
+[`BoundedQueue::wait`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/src/lib.rs) 的三个输入都牵涉借用。`&self` 用来访问计数器，`condition: &Condvar` 指定等哪个通知，按值移入的 `MutexGuard<'a, State<T>>` 内部还借着互斥锁。返回的守卫必须沿用第三份借用。
+
+下面把队列状态缩成一个布尔值，保留同样的等待签名。主线程先加锁，再启动借用局部变量的作用域线程。工作线程要取得同一把锁才能把标记设为 `true`。主线程进入 `wait` 释放锁，返回时重新取得锁，再用 `while` 确认标记。
+
+```rust
+use std::sync::{Condvar, Mutex, MutexGuard};
+
+struct Gate;
+impl Gate {
+    fn wait<'a>(&self, cv: &Condvar, guard: MutexGuard<'a, bool>) -> MutexGuard<'a, bool> {
+        cv.wait(guard).unwrap()
+    }
+}
+
+let ready = Mutex::new(false);
+let cv = Condvar::new();
+std::thread::scope(|scope| {
+    let mut guard = ready.lock().unwrap();
+    scope.spawn(|| {
+        *ready.lock().unwrap() = true;
+        cv.notify_one();
+    });
+    while !*guard {
+        guard = Gate.wait(&cv, guard);
+    }
+    assert!(*guard);
+});
+```
+
+这里的 `struct Gate;` 声明了一个没有字段的结构体。表达式中的 `Gate` 就是一个值，`Gate.wait(…)` 会为 `&self` 自动借用这个值。`*ready.lock().unwrap() = true` 则通过守卫修改受保护的布尔值。临时守卫在分号处释放，下一行才发出通知。`scope.spawn` 允许工作线程借用外层的 `ready` 和 `cv`，因为 `std::thread::scope` 返回前会等待这些线程结束。
+
+只改方法签名，去掉 `<'a>` 声明，把守卫里的两处 `'a` 都写成 `'_`。即使没有调用点，编译器检查方法体时就会拒绝返回守卫。
+
+```compile_fail
+use std::sync::{Condvar, MutexGuard};
+
+struct Gate;
+impl Gate {
+    fn wait(&self, cv: &Condvar, guard: MutexGuard<'_, bool>) -> MutexGuard<'_, bool> {
+        cv.wait(guard).unwrap()
+    }
+}
+```
+
+根据[方法的生命周期省略规则](https://doc.rust-lang.org/reference/lifetime-elision.html)，输出的 `'_` 会跟随 `&self`。可 `cv.wait(guard).unwrap()` 交回的守卫仍然借用原来的锁，调用者完全可以传入一个比 `&self` 借用期更短的守卫。编译器因此在这条尾表达式上报告 `lifetime may not live long enough`。显式命名 `'a` 把输入、输出两个守卫关联起来，同时允许接收者和条件变量各有自己的借用期。
+
 <a id="close"></a>
 
 ### 2. 为什么不能在生产结束时立即使用 `?`？
 
 `main.rs` 先用 `thread::scope` 启动消费者，再在当前线程调用 `produce`。`produce` 的返回值先放在局部变量 `result` 中。即使第 2 行解析失败，下一行代码仍然会运行 `queue.close()`。消费者收到关闭信号后处理完已经入队的 `api 24`，下次 `pop` 返回 `None`，于是它交回汇总表。主线程在 `join` 后才执行 `result?`。若读取失败，这张部分结果表直接释放。
+
+这里有两个返回位置。`|scope| -> io::Result<_>` 里的 `_` 从 `Ok(peaks)` 推断为 `BTreeMap<String, u64>`。闭包内的 `result?` 出错时先退出闭包，`thread::scope(…)?` 末尾的问号才把同一个错误继续传出 `main`。`worker.join()` 则检查线程是否正常返回，线程发生 panic 和输入行解析失败走的是两条路径。
 
 如果把 `?` 提到 `produce` 调用处，失败会提前离开作用域闭包。`thread::scope` 必须等内部线程退出，消费者却在等待生产者永远不会再送来的下一项，双方都不能完成。完整的错误路径要包含关闭和等待。
 
@@ -50,7 +100,7 @@
 
 `Sample` 是 `(String, u64)` 的类型别名。服务名从当前行借出来，只在解析时有效，`name.to_owned()` 将它变成独立的 `String`。之后从生产者到队列、再到消费者都按值移动。`BTreeMap::entry(name).or_insert(ms)` 根据服务名找到或建立一个位置，返回 `&mut u64`。`*peak = (*peak).max(ms)` 读出旧峰值，再通过同一可变引用写回较大的值。汇总表只归消费者持有，不必额外加锁。
 
-`Send` 表示值可以安全地跨线程转交。`Sync` 表示共享引用可以安全地跨线程传递，即 `&T: Send`。本例通过 `thread::scope` 共享对栈上队列的借用，作用域保证线程结束前队列仍然有效。若要让线程独立于这个作用域存活，可以回看 06 · pargrep 的 `Arc` 共享方式。
+`Send` 表示值可以安全地跨线程转交。`Sync` 表示共享引用可以安全地跨线程传递，即 `&T: Send`。本例通过 `thread::scope` 共享对栈上队列的借用，作用域保证线程结束前队列仍然有效。若要让线程独立于这个作用域存活，可以回看 [06 用 `Arc` 共同拥有队列的方式](https://github.com/jichen2002/rust-by-reading/blob/master/projects/06-pargrep/GUIDE.md#queue)。
 
 当 `T: Send` 时，`VecDeque<T>` 和包含它的 `State<T>` 可以跨线程转交。标准库让 `Mutex<State<T>>` 在这个条件下具备 `Sync`，因为每个持锁者独占内部值。`BoundedQueue<T>` 的其余字段也都支持线程共享。编译器据此自动推导，无须手写 `unsafe impl`。下面用能移动但不能直接共享的 `Cell` 检查这个区别。
 
@@ -82,6 +132,12 @@ can_share::<Cell<u64>>();
 当一个线程要通过一个标志公布另一处已经写好的数据时，常见做法是在写标志时使用 `Release`，另一个线程用 `Acquire` 读到对应发布的值后再使用数据。此处真正的数据可见性由同一把互斥锁的释放与后续获取建立。队列的正确性不依赖观察计数。
 
 单元测试用计数把关闭安排到写入者已经等空位之后。即使测试正好看到计数增加、写入者还没进入 `Condvar::wait`，测试的 `close` 也必须先拿到同一把锁，因此无法在检查条件与正式等待之间抢先完成关闭。
+
+#### 两个消费者怎样证明没有漏取和重复取？
+
+`concurrent_consumers_receive_each_item_exactly_once` 里的 `std::iter::from_fn(|| queue.pop())` 每次被索取时调用一次 `pop`。开放队列暂时为空会阻塞，只有关闭且排空才会得到 `None`，因此 `collect::<Vec<_>>()` 可以把每条线程实际拿到的值全部保留。可对照 [11 的 next 与结束条件](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/GUIDE.md#next)。
+
+测试把 `0..100` 和 `100..200` 交给不同生产者。两条消费者线程的结果可能长短悬殊，也可能交错出现。主线程用 `extend` 合并两个向量，`sort_unstable` 原地排序后逐项比较 `0..200`。只检查长度会漏掉“少了 42、却多取一次 43”这样的错误。排序后的比较能发现它，但不能据此推断不同线程获得锁的顺序。
 
 ### 核对依据
 

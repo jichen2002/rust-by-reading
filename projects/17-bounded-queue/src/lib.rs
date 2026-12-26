@@ -39,6 +39,8 @@ impl<T> BoundedQueue<T> {
 
     /// 等待空位后移入 value。若关闭发生在入队前，将所有权通过 Err 交还调用者。
     pub fn push(&self, value: T) -> Result<(), T> {
+        // lock 成功时返回持锁的 MutexGuard。expect 遇到中毒就 panic，这个队列不尝试恢复。
+        // 通过守卫的 DerefMut 可以直接修改 state.items，drop(state) 会释放锁。
         let mut state = self.state.lock().expect("队列锁中毒");
         // 被通知只代表值得重新检查。另一个生产者可能已经抢走空位。
         while !state.closed && state.items.len() == self.capacity {
@@ -87,6 +89,8 @@ impl<T> BoundedQueue<T> {
     ) -> MutexGuard<'a, State<T>> {
         // 原子计数不发布队列数据。判断是否可以继续时，调用者始终重新检查锁内状态。
         self.waiting.fetch_add(1, Ordering::Relaxed);
+        // guard 按值移入。成功时取回 MutexGuard<'a, State<T>>，'a 跟随原来的锁，
+        // 与本次借用 condition 或 &self 的时长分别推断。导读有省掉 'a 的失败对照。
         let result = condition.wait(guard);
         self.waiting.fetch_sub(1, Ordering::Relaxed);
         result.expect("队列锁中毒")
@@ -101,12 +105,14 @@ mod tests {
 
     // 先等到调用者确实进入等待区，再执行唤醒操作。超时只给失败路径兜底。
     fn wait_for<T>(queue: &BoundedQueue<T>, count: usize) {
+        // Instant 是单调时钟上的时间点，elapsed 返回经过的 Duration，不依赖日历时间。
         let start = Instant::now();
         while queue.waiting() != count {
             if start.elapsed() > Duration::from_secs(10) {
                 queue.close();
                 panic!("等待线程未到齐");
             }
+            // 向调度器让出执行机会，不保证哪条线程接着运行。进度仍由上方计数判断。
             thread::yield_now();
         }
     }
@@ -119,6 +125,7 @@ mod tests {
             let writer = scope.spawn(|| queue.push(2));
             wait_for(&queue, 1);
             assert_eq!(queue.pop(), Some(1));
+            // 第一层 unwrap 检查线程是否正常返回，第二层检查 push 是否成功交付 2。
             writer.join().unwrap().unwrap();
         });
         queue.close();
@@ -161,6 +168,8 @@ mod tests {
     fn concurrent_consumers_receive_each_item_exactly_once() {
         let queue = BoundedQueue::new(3);
         thread::scope(|scope| {
+            // from_fn 把无参数闭包当成 next。每次 pop 交出 Option，collect 读到 None 停止。
+            // consume 只捕获共享引用，可以复制给两条线程。每次调用都新建自己的向量。
             let consume = || std::iter::from_fn(|| queue.pop()).collect::<Vec<_>>();
             let a = scope.spawn(consume);
             let b = scope.spawn(consume);
@@ -177,6 +186,7 @@ mod tests {
             });
             queue.close();
             let mut all = a.join().unwrap();
+            // extend 接管第二个向量的元素。不要求两个消费者各拿几项，排序后验证无遗漏、无重复。
             all.extend(b.join().unwrap());
             all.sort_unstable();
             assert_eq!(all, (0..200).collect::<Vec<_>>());
@@ -184,6 +194,7 @@ mod tests {
     }
 
     #[test]
+    // 预期测试函数发生 panic，并检查消息里含有指定文字，避免把无关故障当作通过。
     #[should_panic(expected = "队列容量必须为正")]
     fn zero_capacity_is_rejected() {
         let _ = BoundedQueue::<u8>::new(0);
