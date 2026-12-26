@@ -4,6 +4,8 @@
 
 [中文导读](GUIDE.md) · [入口](src/main.rs) · [服务与关闭](src/lib.rs) · [HTTP](src/web.rs) · [存储](src/store.rs) · [日志](src/journal.rs) · [端到端测试](tests/http.rs)
 
+**跨篇阅读**　[静态与动态分发](../../READING.md#r-dispatch) · [线程与关闭](../../READING.md#r-threads) · [取消与回执](../../READING.md#r-cancel) · [测试与边界](../../READING.md#r-tests) · [知识速查](../../READING.md#lookup)
+
 ## 先写入，重启后再读
 
 在仓库根目录打开两个终端。以下命令使用 Bash 或 zsh、`curl` 和支持 [File::try_lock](https://doc.rust-lang.org/std/fs/struct.File.html#method.try_lock) 的 Rust 1.89 或更新版本。
@@ -101,7 +103,7 @@ cargo run --quiet -p kvserve -- "$work/bad.log" 3000
 
 ## 怎样核对代码
 
-从 [内存中的所有权](GUIDE.md#memory)、[日志写入与重放](GUIDE.md#journal)、[HTTP 处理](GUIDE.md#http)、[关闭流程](GUIDE.md#shutdown) 四条路径入手。运行下面的命令可在独立临时目录里重现边界用例，无须先启动服务。
+从 [内存中的所有权](GUIDE.md#memory)、[日志写入](GUIDE.md#journal)与[重放](GUIDE.md#replay)、[HTTP 处理](GUIDE.md#http)、[关闭流程](GUIDE.md#shutdown) 四条路径入手。运行下面的命令可在独立临时目录里重现边界用例，无须先启动服务。
 
 ```sh
 cargo test --locked -p kvserve

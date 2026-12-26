@@ -2,6 +2,8 @@
 
 客户端写入一个键，服务器重启后还能读到它。跟着这次请求，看看哪些步骤在异步任务上完成，哪些由存储线程负责。 [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/08-kvserve)
 
+{{#include links.md}}
+
 {{#include ../projects/08-kvserve/GUIDE.md}}
 
 ## 对照完整源码

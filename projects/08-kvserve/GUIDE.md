@@ -1,5 +1,7 @@
 ## 追踪一次写入，直到服务重启
 
+**相关路线**　[静态与动态分发][r-dispatch] · [线程与关闭][r-threads] · [取消与回执][r-cancel] · [测试与边界][r-tests] · [符号与库速查][lookup]
+
 客户端发送 `PUT /kv/poem`，请求体为 `青山有月\n江水有声\n`。收到 `204` 后立刻停止服务，再用原日志重启。此时 `GET /kv/poem` 仍能读回这两行。哪个函数有资格决定这个 `204` 何时发出？
 
 先在 [项目源码](https://github.com/jichen2002/rust-by-reading/tree/master/projects/08-kvserve/src) 中找到以下位置。一次只读一行列出的调用路径。路径一和二先回答存储能承诺什么，路径三和四再接上网络与服务的生命周期。
@@ -38,6 +40,8 @@ assert_eq!(owned, "青山有月");
 
 在服务里，存储线程刚回信就可以执行下一条删除命令。HTTP 任务却可能还没开始读回复。为允许两边独立前进，`Reply::Value(value.clone())` 创建一个拥有文本的 `String`。复制成本随值的字节数增长。若改用 `Arc<str>` 保存和返回不可变文本，可以用引用计数共享同一份内容，代价是每次克隆、释放都要更新共享计数。
 
+**接着读**　[09 · 用 `&str` 查 `String` 键需要什么保证][p09-borrow]
+
 <a id="match-guard"></a>
 
 #### 什么时候需要匹配守卫
@@ -57,6 +61,8 @@ Command::Write(Change::Delete { key }) if !self.entries.contains_key(&key) => {
 3. 键存在时守卫为假。编译器没有提前移走字段，于是下一条 `Command::Write(change)` 仍能取得完整的 `Change`。这条分支还接收所有 `Put`。带守卫的分支只处理条件满足的情况，检查穷尽性时仍需覆盖条件失败的输入。
 
 接下来依次读 `self.journal.commit(&change)?` 和 `change.apply(&mut self.entries)?`。日志暂借变更，写完归还。`apply(self, …)` 随后消耗变更，新建键时 `Put` 把两个 `String` 移进表。覆盖时 [HashMap::insert](https://doc.rust-lang.org/std/collections/struct.HashMap.html#method.insert) 保留表中原来的键，丢弃本次传入的等价键并换上新值。它返回的旧值在这里被丢弃。移动 `String` 转交了原有字节的所有权，不必再次复制正文。`Reply::Done` 只在这两步都成功时构造。
+
+**回看**　[02 · 命令怎样调用库、统一分支返回值][p02-cli]
 
 <a id="journal"></a>
 
@@ -78,13 +84,15 @@ Command::Write(Change::Delete { key }) if !self.entries.contains_key(&key) => {
 
 `#[derive(Serialize, Deserialize)]` 是 serde 提供的派生宏，为 `Change` 生成序列化和反序列化实现。`#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]` 指定 JSON 表示法。`op` 选择变体，`Put` 的标签是 `put`，不认识的字段会报错。serde 决定如何把类型交给格式实现，`serde_json` 负责具体的 JSON 读写。只给 `Change` 派生这两个 trait，就能让通道句柄和回复细节留在日志格式之外。
 
+**回看**　[04 · 让刷新失败，观察错误能否传出][p04-io-test]
+
 <a id="replay"></a>
 
 #### 在下一次启动时倒着读这条路径
 
 `Server::open(path: impl AsRef<Path>)` 允许调用者提供能借作 `&Path` 的类型。这里既能接收命令行参数 `&OsString`，也能接收测试里的 `&PathBuf`。`Journal::open` 以可读、追加、必要时创建的方式打开文件，调用 `try_lock` 取得独占锁，再用 `Seek::rewind` 回到文件开头。读写共用文件，追加模式保证写入定位到末尾。锁由文件句柄持有，到它被释放为止。其他程序是否遵循文件锁受平台影响。
 
-`BufReader::new(&file)` 只借用文件。`replay` 接收 `impl BufRead`，所以测试可以直接送入 `&[u8]`。重放循环里有两个常见的所有权问题。
+`BufReader::new(&file)` 只借用文件。`replay` 接收 `impl BufRead`，所以测试可以直接送入 `&[u8]`。可对照 [04 · 调用者如何选择读取器][p04-generic]。重放循环里有两个常见的所有权问题。
 
 <a id="read-limit"></a>
 
@@ -113,6 +121,8 @@ assert_eq!(reader, b"def\n");
 
 只有行与行之间读到零字节才算正常结束。即使最后一条 JSON 恰好完整，只要缺少 LF，服务也拒绝启动。因为直到 `replay` 成功，`main` 都没有绑定监听端口，部分重放的表不会对外可见。
 
+**对照阅读**　[05 · 首错即停、保留错误或跳过坏行][p05-collect] · [13 · 用 `&mut *out` 临时借出写入器][p13-reborrow]
+
 <a id="http"></a>
 
 ### 路径三　把一条 HTTP 请求交给存储线程
@@ -120,6 +130,8 @@ assert_eq!(reader, b"def\n");
 `#[tokio::main(flavor = "current_thread")]` 生成启动 Tokio 运行时的同步入口，由当前线程驱动异步任务。启动阶段同步打开日志，此时没有网络请求。随后 `TcpListener::bind(…).await?` 绑定本机端口，`server.serve(listener, tokio::signal::ctrl_c()).await` 才开始长期服务。调用 `tokio::signal::ctrl_c()` 构造一个等待 Ctrl+C 的 Future，传递它的动作本身不会阻塞启动。
 
 在 [命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/src/main.rs)，`match args.next()` 先把未传端口和端口非法分开。`None` 才使用默认值 3000。若有参数，`OsString::to_str` 尝试借出 `&str`，`ok_or_else(usage)?` 在不能解码时才调用无参闭包构造错误。接着 `parse::<u16>()` 检查数字和范围，`map_err(|_| usage())?` 把具体解析错误替换成同一条用法提示。传入 `0` 则成功解析为 `u16`，由操作系统在绑定时分配端口。
+
+**回看**　[07 · 在 `send().await?` 后检查状态码][p07-request]
 
 <a id="extract"></a>
 
@@ -136,6 +148,8 @@ assert_eq!(reader, b"def\n");
 将第一个形参改写为 `state: State<App>`，在函数体第一行再写 `let State(app) = state;`，就能看到类型和模式各自的职责。这里借助了普通 Rust 参数解构。真正从请求中取得数据的能力来自 Axum 的提取器实现。`String` 需要消费请求体，必须放在最后。提取失败时 Axum 已经产生错误响应，`put` 根本不会执行。
 
 `dispatch(app, key, |key| Command::Write(Change::Put { key, value }))` 中，闭包的形参 `key` 由 `dispatch` 在校验后传入，`value` 来自外层请求体。构造变更时必须移走 `value`，所以即使没写 `move`，编译器也会按值捕获它。`impl FnOnce(String) -> Command` 接受一个最多需要被调用一次的构造器。键不合法时一次也不会调用。GET 走相同入口，直接传 `Command::Get`，带一个字段的元组变体本身就可以当构造函数。
+
+**回看**　[01 · 把返回的元组拆成三个值][p01-tuple]
 
 <a id="reply"></a>
 
@@ -156,6 +170,8 @@ assert_eq!(reader, b"def\n");
 2. 收到 `Some(message)` 时，同时拆出命令和回信地址。循环体正常跑完后，回到条件处取下一条。
 3. 所有发送端都被丢弃且队列排空后，收到 `None`。模式不匹配，跳过循环体，执行循环后的 `Ok(())`。若循环体内 `self.execute(command)?` 出错，则从函数提前返回 `Err`，不会走到这个正常出口。
 
+**回看**　[06 · 测试用不同通道报告启动和放行][p06-gate]
+
 <a id="response"></a>
 
 #### 为什么各分支都要转成 Response
@@ -164,11 +180,15 @@ assert_eq!(reader, b"def\n");
 
 `Reply::Value(String::new())` 对应 200 和空响应体，`Reply::Missing` 对应 404。仅比较正文无法区分“空字符串”和“不存在”。
 
+**回看**　[04 · 参数和返回位置的 `impl Trait`][p04-generic] · [07 · 在 `send().await?` 后检查状态码][p07-request]
+
+**接着读**　[12 · 同一个服务怎样改用虚表调用][p12-dispatch]
+
 <a id="cancel"></a><a id="p08-cancel"></a>
 
 #### 已经入队，放弃等待后会怎样？
 
-假设 PUT A 和 PUT B 已经依次入队，B 对应的 HTTP 任务在等待回信时被取消。丢弃的是 B 的 `oneshot::Receiver`。队列已经拥有命令，取消等待本身不会把它取回来。对照 [07 取消等待与取消任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#cancel)，这里还要看存储线程能否继续取消息。
+假设 PUT A 和 PUT B 已经依次入队，B 对应的 HTTP 任务在等待回信时被取消。丢弃的是 B 的 `oneshot::Receiver`。队列已经拥有命令，取消等待本身不会把它取回来。对照 [07 取消等待与取消任务][p07-cancel]，这里还要看存储线程能否继续取消息。
 
 | 只改变 A 的提交结果 | 存储线程接下来做什么 | B 的等待方知道什么 |
 |---|---|---|
@@ -176,6 +196,8 @@ assert_eq!(reader, b"def\n");
 | A 提交失败 | `self.execute(command)?` 让 `run` 提前返回，接收端随之销毁。仍在队列中的 B 没有执行 | 同样没收到回执 |
 
 [存储单测](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/src/store.rs) 中的 `queued_write_depends_on_previous_commit` 在两种情况下都先丢弃 B 的回信接收端，再运行存储循环。模拟日志记录每次提交尝试的键，分别得到 `["A", "B"]` 和 `["A"]`。测试能看到这份内部记录，客户端仅凭没有回执无法区分两种情况。
+
+**接着读**　[22 · 区分业务超时与任务取消][p22-join-error]
 
 <a id="shutdown"></a><a id="p08-shutdown"></a>
 
@@ -208,6 +230,8 @@ Axum 要求关闭 Future 最终交出 `()`。`notify.send(result)` 在这个 Fut
 
 [在途请求测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/tests/http.rs) 先发 PUT 请求头，等到 `100 Continue` 说明服务已准备接收正文，再发送停止信号。补完正文后仍应收到 204，重启也要能读到该值。正常停止没有强制超时，尚在接收请求体的慢连接或未完成的文件操作可能让进程继续等待。
 
+**接着读**　[17 · 输入出错时先关闭队列再返回][p17-close] · [21 · 如何处理尚未完成的任务][p21-shutdown]
+
 <a id="restart-test"></a>
 
 #### 为什么测试里的服务启动三次还用得到同一个文件？
@@ -220,9 +244,11 @@ Axum 要求关闭 Future 最终交出 `()`。`notify.send(result)` 在这个 Fut
 | `path` | `std::path::PathBuf` | `dir.path()` 借出 `&Path`，`join("data.log")` 只拼接出一份拥有路径的值，不创建文件，也不维持目录的寿命 |
 | 每轮的 `app` | 测试自定义的 `Running` | `shutdown(self)` 取得控制句柄的所有权，通知该轮服务停止并等待它结束。返回时存储线程已退出，文件锁已释放 |
 
-第一轮写入后核对文件，第二轮重放后删除，第三轮确认键消失。若把前两句合成 `let path = tempdir().unwrap().path().join("data.log");`，类型检查仍会通过，`PathBuf` 却只能留下路径。临时守卫在分号处析构，清理成功时父目录随即消失。这里正好可以和 [02 的借用结束与变量析构](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#last-use) 对照。
+第一轮写入后核对文件，第二轮重放后删除，第三轮确认键消失。若把前两句合成 `let path = tempdir().unwrap().path().join("data.log");`，类型检查仍会通过，`PathBuf` 却只能留下路径。临时守卫在分号处析构，清理成功时父目录随即消失。这里正好可以和 [02 的借用结束与变量析构][p02-last-use] 对照。
 
 `Running::shutdown` 的三次 `expect` 分别对应 `timeout`、`JoinHandle` 和服务的返回值。测试中的 `timeout(LIMIT, self.task).await` 最外层可能超时，内层任务可能因 panic 或取消而失败，任务正常返回后仍可能携带 `io::Error`。把三层分开，能看出一次失败究竟发生在哪一步。
+
+**回看**　[05 · 模块内测试能直接构造哪些输入][p05-testing]
 
 ### 回到最初的 PUT
 
@@ -242,3 +268,25 @@ Axum 要求关闭 Future 最终交出 `()`。`notify.send(result)` 在这个 Fut
 - [Serde 枚举表示](https://serde.rs/enum-representations.html) 与 [serde_json::from_str](https://docs.rs/serde_json/latest/serde_json/fn.from_str.html)。
 - Axum 的 [State](https://docs.rs/axum/latest/axum/extract/struct.State.html)、[参数提取顺序](https://docs.rs/axum/latest/axum/extract/index.html#the-order-of-extractors)、[IntoResponse](https://docs.rs/axum/latest/axum/response/trait.IntoResponse.html) 和 [with_graceful_shutdown](https://docs.rs/axum/latest/axum/serve/struct.Serve.html#method.with_graceful_shutdown)。
 - Tokio 的 [mpsc::Sender::send](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Sender.html#method.send)、[blocking_recv](https://docs.rs/tokio/latest/tokio/sync/mpsc/struct.Receiver.html#method.blocking_recv)、[oneshot](https://docs.rs/tokio/latest/tokio/sync/oneshot/) 和 [spawn_blocking](https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html)。
+
+[lookup]: ../../READING.md#lookup
+[p01-tuple]: ../01-textstat/GUIDE.md#tuple
+[p02-cli]: ../02-minigrep/GUIDE.md#cli
+[p02-last-use]: ../02-minigrep/GUIDE.md#last-use
+[p04-generic]: ../04-tail/GUIDE.md#generic
+[p04-io-test]: ../04-tail/GUIDE.md#io-test
+[p05-collect]: ../05-slowlog/GUIDE.md#collect
+[p05-testing]: ../05-slowlog/GUIDE.md#testing
+[p06-gate]: ../06-pargrep/GUIDE.md#gate
+[p07-cancel]: ../07-httpcheck/GUIDE.md#cancel
+[p07-request]: ../07-httpcheck/GUIDE.md#request
+[p09-borrow]: ../09-lru-cache/GUIDE.md#borrow
+[p12-dispatch]: ../12-middleware/GUIDE.md#dispatch
+[p13-reborrow]: ../13-logmacro/GUIDE.md#reborrow
+[p17-close]: ../17-bounded-queue/GUIDE.md#close
+[p21-shutdown]: ../21-mini-runtime/GUIDE.md#shutdown
+[p22-join-error]: ../22-mini-service/GUIDE.md#join-error
+[r-cancel]: ../../READING.md#r-cancel
+[r-dispatch]: ../../READING.md#r-dispatch
+[r-tests]: ../../READING.md#r-tests
+[r-threads]: ../../READING.md#r-threads
