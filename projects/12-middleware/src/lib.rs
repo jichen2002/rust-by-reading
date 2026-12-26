@@ -13,6 +13,7 @@ pub trait Service<Request> {
 
 /// 描述怎样包装已有服务。创建包装只做一次，每条请求都会经过生成的服务。
 pub trait Layer<S> {
+    // 左侧 Service 是 Layer 的关联类型名。Self::Service 读作“这层造出来的具体类型”。
     type Service;
     fn layer(&self, inner: S) -> Self::Service;
 }
@@ -39,6 +40,7 @@ impl<'a> Service<&'a str> for Echo {
 /// 只有以 /api/ 开头且有尾部的路径可以通过。
 pub struct PrefixLayer;
 
+/// 元组结构体按值保存内层服务。第一个字段没有 pub，外部通过 layer 组装。
 pub struct Prefix<S>(S);
 
 impl<S> Layer<S> for PrefixLayer {
@@ -58,7 +60,8 @@ where
     type Error = Rejection;
 
     fn call(&mut self, request: &'a str) -> Result<Self::Response, Self::Error> {
-        // strip_prefix 借用输入，filter 丢弃空尾部。? 遇到 None 转出的 Err 时立即退出。
+        // strip_prefix 借出 Option<&str>。Option::filter 暂借其中的值，
+        // 因此闭包拿到 &&str。缺前缀和空尾部都变为 None，再由 ok_or 转为 Err。
         let tail = request
             .strip_prefix("/api/")
             .filter(|tail| !tail.is_empty())
@@ -104,11 +107,25 @@ where
 }
 
 /// 每次调用都组装一个新服务，固定顺序为 Prefix、Limit、Echo。
+///
+/// 只改变包裹顺序。两条链初始额度都是 1，第一行的错误相同，第二行才能看出区别。
+///
+/// ```rust
+/// use middleware::{Echo, Layer, LimitLayer, PrefixLayer, Rejection, Service};
+///
+/// let mut prefix_first = PrefixLayer.layer(LimitLayer(1).layer(Echo));
+/// let mut limit_first = LimitLayer(1).layer(PrefixLayer.layer(Echo));
+/// assert_eq!(prefix_first.call("/public"), Err(Rejection::Outside));
+/// assert_eq!(limit_first.call("/public"), Err(Rejection::Outside));
+/// assert_eq!(prefix_first.call("/api/a"), Ok("a"));
+/// assert_eq!(limit_first.call("/api/a"), Err(Rejection::Exhausted));
+/// ```
 pub fn stack() -> Prefix<Limit<Echo>> {
     PrefixLayer.layer(LimitLayer(2).layer(Echo))
 }
 
 /// 每个输入行都来自独立的临时 String。for<'a> 让同一个对象接受每一轮的新借用。
+// type 只是别名。dyn 隐去外层实现的具体类型，关联类型仍要逐一指定。
 pub type Endpoint = dyn for<'a> Service<&'a str, Response = &'a str, Error = Rejection>;
 
 /// 每行写一份结果。读写故障直接返回，已经写出的行保留。
@@ -117,6 +134,8 @@ pub fn replay<S>(service: &mut S, input: impl BufRead, mut output: impl Write) -
 where
     S: ?Sized + for<'a> Service<&'a str, Response = &'a str, Error = Rejection>,
 {
+    // BufRead::lines 按值接收读取器。每项是 io::Result<String>，
+    // 解码或读取出错时，line? 提前结束 replay，不会转成某行的业务拒绝。
     for line in input.lines() {
         let path = line?;
         // 返回的 tail 最多借用到这一轮，写完即可丢弃 path。
@@ -126,6 +145,7 @@ where
             Err(Rejection::Exhausted) => writeln!(output, "429")?,
         }
     }
+    // Write::flush 也可能失败。保留尾表达式，直接将它的 io::Result<()> 交给调用者。
     output.flush()
 }
 
@@ -136,8 +156,10 @@ mod tests {
     #[test]
     fn borrowed_tail_can_outlive_service() {
         let path = String::from("/api/青山");
+        // 临时服务在这条语句末尾就销毁了。tail 的生命周期跟随 path。
         let tail = stack().call(path.as_str()).unwrap();
         assert_eq!(tail, "青山");
+        // as_ptr 只取起始地址。前缀恰占 5 个 ASCII 字节，5 是合法的 UTF-8 边界。
         assert_eq!(tail.as_ptr(), path[5..].as_ptr());
     }
 

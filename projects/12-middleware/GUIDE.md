@@ -17,7 +17,7 @@
 
 `PrefixLayer` 和 `Echo` 都是没有字段的单元结构体。`LimitLayer(2)` 是元组结构体的构造表达式，`self.0` 访问第一个字段。`layer(&self, inner: S)` 暂借构造配置，按值接收内层服务。只有包装完成的服务需要长久保存。`call(&mut self, …)` 让同一个实例能在多次请求之间更新剩余额度。
 
-如果改成 `LimitLayer(2).layer(PrefixLayer.layer(Echo))`，首次进入额度层的就是 `/public`。调用前已扣额度，随后前缀检查失败。样本第三行便会提前得到 429。测试 `outer_layer_decides_if_a_miss_costs_quota` 用一次额度把差别压缩到两行输入。
+如果改成 `LimitLayer(2).layer(PrefixLayer.layer(Echo))`，首次进入额度层的就是 `/public`。调用前已扣额度，随后前缀检查失败。样本第三行便会提前得到 429。测试 `outer_layer_decides_if_a_miss_costs_quota` 给反过来组装的服务一份额度，给常规服务保留 `stack()` 默认的两份额度。[`stack` 的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/src/lib.rs) 把两边的额度都固定成一份，同样能看到第二行一个成功，一个被拒绝。
 
 `strip_prefix("/api/")` 产生 `Option<&str>`。`filter` 只在 `Some` 时立刻调用谓词，闭包参数 `tail` 是 `&&str`，方法调用自动解引用。`ok_or` 把 `None` 变成 `Err(Outside)`，`?` 从当前 `call` 返回。这里没有惰性迭代器，也不会为尾部再分配一份文本。
 
@@ -71,7 +71,9 @@ assert_eq!(visit(str::trim), ["green", "blue"]);
 
 ### 4　同一个 replay，两个入口
 
-[main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/src/main.rs) 选择传入哪种引用。`S: ?Sized` 放宽泛型参数默认的 `Sized` 要求。函数手里只有 `&mut S`，不必知道被引用对象在编译期的确切大小。
+[main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/src/main.rs) 选择传入哪种引用。先看 `mode.as_deref().and_then(|s| s.to_str())`。`mode` 拥有一个可能缺失的系统字符串，`as_deref` 把 `Option<OsString>` 借成 `Option<&OsStr>`，`and_then` 接上 UTF-8 检查，得到 `Option<&str>`。缺少参数和编码无效都会走兜底分支。模式 `(Some("dynamic"), None)` 还要求第二次 `args.next()` 取不到额外参数。可对照 [02 的命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/GUIDE.md#cli)。
+
+`S: ?Sized` 放宽泛型参数默认的 `Sized` 要求。函数手里只有 `&mut S`，不必知道被引用对象在编译期的确切大小。
 
 | 模式 | `S` 是什么 | 调用怎样找到实现 |
 |---|---|---|
@@ -79,5 +81,9 @@ assert_eq!(visit(str::trim), ["green", "blue"]);
 | `dynamic` | `dyn for<'a> Service<…>` | trait 对象引用携带数据指针和虚表信息，外层通过虚表分发 |
 
 `Box<Endpoint>` 把服务链装进一个拥有所有权的堆分配。`&mut *service` 只临时借出里面的对象。`dyn` 决定分发方式，堆分配来自这里选择了 `Box`，也能直接从已有值借出 `&mut Endpoint`。外层包装内部仍保留具体的 `Limit<Echo>` 类型。`Endpoint` 别名里省略的对象生命周期默认为 `'static`，约束实现者持有的数据，和每行输入的短借用互不冲突。
+
+为什么这里可以写 `dyn Service`？`Request` 是 trait 的参数，调用 `call` 时无须再选择新的方法级类型参数。接收者是 `&mut self`，对象类型又指定了 `Response` 和 `Error`。给定本次切片的借用期 `'a`，调用方知道要传入 `&'a str`，也知道返回 `Result<&'a str, Rejection>`。`for<'a>` 允许借用期随行改变。对照 [22 中返回 `impl Future` 的方法](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/GUIDE.md#dyn)，那里还需要解决不同实现各自返回不同 Future 类型的问题。
+
+[集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/tests/cli.rs) 让两个模式读取相同字节，分别核对退出状态、标准输出和标准错误。再把第二行换成非法 UTF-8，`BufRead::lines` 给出 `Err`，`line?` 从 `replay` 提前返回。第一行的 `200 ok` 仍然可见。对比路径不匹配时写出 `404` 后继续读下一行，就能分清 `io::Error` 与 `Rejection` 由哪一层处理。
 
 可对照 Rust Reference 的[关联类型](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types)、[trait 对象](https://doc.rust-lang.org/reference/types/trait-object.html)及标准库的 [BufRead::lines](https://doc.rust-lang.org/std/io/trait.BufRead.html#method.lines)。
