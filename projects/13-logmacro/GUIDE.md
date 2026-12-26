@@ -46,7 +46,52 @@ logmacro::emit(
 
 模板里的 `$( … ),*` 对每一对捕获结果生成一个元组，中间用逗号连接。`stringify!(route)` 取标识符的文本拼写，结果为 `&'static str`。这一步完全不要求有叫 `route` 的变量。`&(path)` 借的是一个 `&str`，`&(ms)` 借的是 `u64`。把它们都转为 `&dyn Display`，才能放进同一种元组组成的数组。调用 `emit` 时，数组的引用再转换成切片。若没有字段，空数组也能从形参获得目标类型。
 
-这里有三笔代价。字段的借用只需在本次调用期间有效。`value.to_string()` 经由动态分发把每个值变成拥有的字符串。`collect` 保存全部字段对，再由 `serde_json::to_writer` 写出。写入器用 `&mut *out` 做一次短暂的重新借用，下一行还能向同一个写入器补换行。`emit` 返回 `io::Result<()>`，错误传播留给调用处选择。
+#### 从字段切片到 JSON 数组
+
+`emit` 接到 `fields: &[(&str, &dyn Display)]`，只在调用期间借用字段。以第二个字段为例，依次追踪 `elapsed_ms = ms` 怎样变成 `["elapsed_ms","500"]`。
+
+| 操作 | 当前类型 | 发生了什么 |
+|---|---|---|
+| `fields.iter()` 交付一项 | `&(&str, &dyn Display)` | 借出整个元组，两个字段原本就各是一份引用 |
+| 闭包参数 `(key, value)` | `key: &&str`，`value: &&dyn Display` | 模式匹配借来的元组，编译器按引用绑定各字段 |
+| `(*key, value.to_string())` | `(&str, String)` | 复制字段名引用。标准库给实现 `Display` 的类型提供 `ToString`，格式化时由具体字段值决定显示内容 |
+| `collect()` | `Vec<(&str, String)>` | 左边的 `Vec<_>` 指定容器，元素类型从闭包返回值推出。到这里才开始遍历，重名字段也保留 |
+
+<a id="reborrow"></a>
+
+#### 为什么写完 JSON 还能补换行？
+
+[`serde_json::to_writer`](https://docs.rs/serde_json/latest/serde_json/fn.to_writer.html) 的第一个参数是按值传入的 `W: Write`。直接传 `out` 会让 `W` 取成这个可变引用的类型，把引用本身移走。`&mut *out` 先定位被引用的写入器，再创建一份使用期更短的可变引用交给它。下面用同样按值接收写入器的函数演示。
+
+```rust
+use std::io::{self, Write};
+
+fn put(mut writer: impl Write) -> io::Result<()> {
+    writer.write_all(b"[]")
+}
+let mut bytes = Vec::new();
+let out = &mut bytes;
+put(&mut *out).unwrap();
+writeln!(out).unwrap();
+assert_eq!(bytes, b"[]\n");
+```
+
+只把调用改成 `put(out)`，`out: &mut Vec<u8>` 没有实现 `Copy`，下一行就无法再借用它了。
+
+```compile_fail,E0382
+use std::io::{self, Write};
+
+fn put(mut writer: impl Write) -> io::Result<()> {
+    writer.write_all(b"[]")
+}
+let mut bytes = Vec::new();
+let out = &mut bytes;
+put(out).unwrap();
+writeln!(out).unwrap(); // E0382，out 已移入 put
+assert_eq!(bytes, b"[]\n");
+```
+
+`to_writer` 的第二个参数借用三元组。`pairs` 移进元组，所有字段值都已经是字符串，所以耗时也带引号。编码器返回 `Result<(), serde_json::Error>`。遇到错误时，`?` 借助该库提供的 `From<serde_json::Error> for io::Error` 转换并提前返回，和 [05 的错误转换](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#output) 一样要看外层函数的返回类型。成功时才执行 `writeln!(out)`，这次直接得到 `io::Result<()>`。测试 `writer_failure_is_returned` 故意提供只有两个字节的切片，验证写不下时错误会交还调用者。
 
 [集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/tests/events.rs) 用会改变计数器的 `next()` 连续生成两个字段值，再用普通函数直接写出期望日志。每个 `$value` 在展开模板中仅出现一次，因此两次计数恰好得到 1 和 2。宏也可以把一个表达式展开两次，那时带副作用的调用就会执行两遍。
 
