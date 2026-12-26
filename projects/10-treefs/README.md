@@ -4,6 +4,8 @@
 
 [目录树](src/tree.rs) · [入口](src/main.rs) · [中文导读](GUIDE.md) · [命令行测试](tests/cli.rs)
 
+**跨篇阅读**　[错误与短路](../../READING.md#r-errors) · [守卫与析构](../../READING.md#r-guards) · [知识速查](../../READING.md#lookup)
+
 ## 一次会话
 
 在仓库根目录运行。

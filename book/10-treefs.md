@@ -2,6 +2,8 @@
 
 如何让子目录找到父目录，又不让两者互相阻止释放？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/10-treefs)
 
+{{#include links.md}}
+
 {{#include ../projects/10-treefs/GUIDE.md}}
 
 ## 对照完整源码

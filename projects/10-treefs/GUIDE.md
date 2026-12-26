@@ -1,5 +1,7 @@
 ## 从 `cd notes` 看目录为什么还在
 
+**相关路线**　[错误与短路][r-errors] · [守卫与析构][r-guards] · [符号与库速查][lookup]
+
 [tree.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/src/tree.rs) 中的 `Tree` 有两个字段。`root` 记住整棵树的起点，`cwd` 表示当前工作目录。创建时它们指向同一个对象，进入 `notes` 后分别指向根和孩子。这时执行 `mkdir archive`，需要通过共享的节点修改目录内容。
 
 <a id="owners"></a>
@@ -34,6 +36,8 @@ assert!(link.upgrade().is_none());
 
 `upgrade()` 产生 `Option<Rc<T>>`。成功时拿到一份新的强引用，示例中的 `copy` 就能独自保住字符串。最后一个强引用消失后，弱引用仍可能让控制信息留在分配里，但已不能取回字符串。根节点直接使用 `Weak::new()` 表示没有父目录。
 
+**回看**　[06 · 共享查询词，匹配行随报告返回][p06-tasks]
+
 <a id="borrow"></a><a id="p10-borrow"></a>
 
 ### 2　`&self` 怎么还能插入新文件？
@@ -63,6 +67,8 @@ assert_eq!(*a.borrow(), 1);
 
 同一节点的不同句柄仍然检查同一份借用状态。`try_borrow_mut` 用 `Result` 报告冲突，直接调用 `borrow_mut` 则会 panic。这个例子中特意用 `drop` 结束守卫。即使刚刚完成了最后一次读取，具名守卫在被销毁前仍然控制着运行时借用。
 
+**接着读**　[11 · 用 `Cell` 记录实际取过几项][p11-inspect] · [16 · 守卫持有对象，也保留对池的借用][p16-checkout] · [19 · 单线程执行器能借哪些局部数据][p19-local] · [23 · 线程局部的 `RefCell` 也要检查借用][p23-tls]
+
 <a id="walk"></a>
 
 ### 3　从查找到切换，什么时候可以释放借用？
@@ -74,6 +80,8 @@ assert_eq!(*a.borrow(), 1);
 `pwd` 每次向上升级一次弱引用，按叶到根的顺序复制名字，最后反转并连接。`ls` 的 `keys().map(String::as_str)` 惰性地产生借来的名称，`collect` 收集为 `Vec<&str>`。`join` 在共享守卫释放前组装出独立的 `String`。这两种输出都可以离开目录继续存在。
 
 这棵树只供单线程使用。引用计数没有跨线程同步，`RefCell` 也没有让另一条线程等候的锁。所有文件内容和命令输出留在内存，适合短会话。
+
+**回看**　[09 · 借出值的同时修改另一个字段][p09-fields]
 
 <a id="execute"></a>
 
@@ -88,6 +96,8 @@ assert_eq!(*a.borrow(), 1);
 | `write todo` | `Err(String::from("write 需要名称和内容"))` | 加上第 3 行的位置，提前返回，先前的报告也不会写到标准输出 |
 
 `replay` 先用 `map_err` 给失败补行号，`?` 成功时取出的类型是 `Option<String>`。接着 `if let Some(text)` 只处理需要输出的命令。空目录执行 `ls` 时得到 `Some(String::new())`，依然要输出一个换行。[`siblings_and_nested_paths_are_independent` 测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/src/tree.rs) 对比了这两种情形。
+
+**回看**　[05 · 两步都可能得到 `None`][p05-and-then] · [09 · 用 `ok` 把不同失败合成缺失][p09-capacity]
 
 <a id="split"></a>
 
@@ -106,8 +116,21 @@ assert_eq!(parts("todo "), Ok(("todo", "")));
 assert_eq!(parts("todo  阅读 Rust"), Ok(("todo", " 阅读 Rust")));
 ```
 
-`split_once` 产出 `Option<(&str, &str)>`。`ok_or` 接收错误字面量，得到 `Result<(&str, &str), &'static str>`。失败时，`?` 在这里通过 `From<&str> for String` 把错误转换成函数约定的 `String`，对照 [05 把 `?` 展开成 `match` 后的错误转换](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#output)。成功时只拆出两个切片，`Tree::execute` 到 `text.to_owned()` 才为文件内容创建独立的字符串。
+`split_once` 产出 `Option<(&str, &str)>`。`ok_or` 接收错误字面量，得到 `Result<(&str, &str), &'static str>`。失败时，`?` 在这里通过 `From<&str> for String` 把错误转换成函数约定的 `String`，对照 [05 把 `?` 展开成 `match` 后的错误转换][p05-output]。成功时只拆出两个切片，`Tree::execute` 到 `text.to_owned()` 才为文件内容创建独立的字符串。
 
 ### 核对依据
 
 [Rc::clone 与 downgrade](https://doc.rust-lang.org/std/rc/struct.Rc.html#method.downgrade) · [Weak::upgrade](https://doc.rust-lang.org/std/rc/struct.Weak.html#method.upgrade) · [RefCell 的借用规则](https://doc.rust-lang.org/std/cell/struct.RefCell.html#method.borrow_mut) · [BTreeMap 的遍历顺序](https://doc.rust-lang.org/std/collections/struct.BTreeMap.html)
+
+[lookup]: ../../READING.md#lookup
+[p05-and-then]: ../05-slowlog/GUIDE.md#and-then
+[p05-output]: ../05-slowlog/GUIDE.md#output
+[p06-tasks]: ../06-pargrep/GUIDE.md#tasks
+[p09-capacity]: ../09-lru-cache/GUIDE.md#capacity
+[p09-fields]: ../09-lru-cache/GUIDE.md#fields
+[p11-inspect]: ../11-iterkit/GUIDE.md#inspect
+[p16-checkout]: ../16-object-pool/GUIDE.md#checkout
+[p19-local]: ../19-mini-executor/GUIDE.md#local
+[p23-tls]: ../23-mini-tracing/GUIDE.md#tls
+[r-errors]: ../../READING.md#r-errors
+[r-guards]: ../../READING.md#r-guards
