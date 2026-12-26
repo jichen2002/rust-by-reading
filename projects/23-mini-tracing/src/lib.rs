@@ -28,6 +28,7 @@ pub use mini_tracing_macros::span_name;
 
 thread_local! {
     // 每个线程都有自己的槽位，只描述“此刻正在执行谁”。暂停中的值由 Future 持有。
+    // const 块让编译器求出初值。运行时仍可借助 RefCell 改写当前线程的槽位。
     static CURRENT: RefCell<Option<Span>> = const { RefCell::new(None) };
 }
 
@@ -51,11 +52,14 @@ impl Span {
 
     /// 取得独立句柄，允许当前 poll 结束后将其显式传给另一个任务。
     pub fn current() -> Option<Self> {
+        // with 只在闭包中提供 &RefCell<Option<Span>>。借用期间克隆 Option<Span>，
+        // Some 分支只克隆 Arc 句柄，返回值无需继续借着槽位。
         CURRENT.with(|slot| slot.borrow().clone())
     }
 
     /// 返回的切片借用当前 Span，不借用线程局部槽位。
     pub fn path(&self) -> &str {
+        // .0 取元组结构体的第一个字段。&Arc<str> 在返回位置可解引用强制转换为 &str。
         &self.0
     }
 
@@ -100,6 +104,7 @@ impl<F: Future> Future for Instrumented<F> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         // 外层只包含可移动的句柄，get_mut 不需要 F: Unpin。
         let this = self.get_mut();
+        // _restore 是具名变量，守卫要留到本次 poll 退出。写成 let _ 会在这一行末尾就恢复。
         let _restore = this.span.enter();
         // 直接转发调用者的 Waker。无论 Ready、Pending 或 panic 展开都会先恢复旧值。
         this.inner.as_mut().poll(cx)
@@ -152,6 +157,7 @@ mod tests {
         let mut future = Box::pin(
             async {
                 assert_eq!(Span::current().unwrap().path(), "wait");
+                // pending 的输出类型设为 ()，但不会真正就绪，供测试在挂起后主动 drop。
                 std::future::pending::<()>().await;
             }
             .instrument(Span::root("wait")),
@@ -162,6 +168,7 @@ mod tests {
         drop(future);
         assert_eq!(Span::current().unwrap().path(), "caller");
 
+        // 捕获展开式 panic，随后才能在同一线程确认 Drop 已经把槽位恢复为 caller。
         let result = std::panic::catch_unwind(|| {
             let mut panics = async {
                 panic!("模拟当前轮询中发生异常");

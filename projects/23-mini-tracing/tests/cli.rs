@@ -22,6 +22,7 @@ fn reports_are_grouped_by_request() {
 
 #[test]
 fn empty_and_invalid_bodies() {
+    // 一个 CRLF 代表一行空文本，仍然提交一个请求。0xff 则让整批在提交前解码失败。
     let empty = run(b"\r\n");
     assert!(String::from_utf8_lossy(&empty.stdout).contains("bytes=0\n"));
     let out = run(b"before\n\xff");

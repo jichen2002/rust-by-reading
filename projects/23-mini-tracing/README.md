@@ -29,12 +29,12 @@ http-2/handle end
 
 - 读取 UTF-8 到 EOF，保留普通空格，去掉末尾 LF 或 CRLF。空行产生一次零字节请求，空输入没有输出。正常结束时退出码为 0，标准错误为空。
 - `printf 'ok\n\377' | cargo run --quiet -p mini-tracing` 遇到非法 UTF-8，在提交任务前失败。标准输出为空，标准错误由 Rust 报告，退出码非零。任务异常、读取或输出失败也会报错，写出失败可能留下部分记录。
-- 样例一次读完整批，保留所有任务句柄和输出，适合小输入。每次包装 Future 会分配一个 `Box`，每次构造子路径会拼接文本。只演示本地上下文传播，没有实现跨进程标识、时间采集、采样、存储和导出。
+- 样例一次读完整批，保留所有任务句柄和输出，适合小输入。每次包装样例中的 Future 会分配一个 `Box`，每次构造子路径会拼接文本。只演示本地上下文传播，没有实现跨进程标识、时间采集、采样、存储和导出。
 - `#[instrument]` 处理不带宏参数的安全 `async fn`，示例假定主库在调用方使用 `mini_tracing` 路径。`span_name!` 接收单个字符串字面量，剔除两端空白后只允许非空 ASCII 字母、数字、连字符和下划线。动态构造的路径不经过这个宏。
 
 ## 阅读与验证
 
-先看[上下文](GUIDE.md#span)与[每次轮询的恢复逻辑](GUIDE.md#instrument)，接着看[同一个任务换线程](GUIDE.md#migration)和[新建子任务](GUIDE.md#propagation)的区别，最后读[属性宏](GUIDE.md#attribute)和[函数式过程宏](GUIDE.md#function-macro)。
+先看[上下文](GUIDE.md#span)与[每次轮询的恢复逻辑](GUIDE.md#instrument)，接着看[同一个任务换线程](GUIDE.md#migration)和[新建子任务](GUIDE.md#propagation)的区别，分清[停止等待和取消任务](GUIDE.md#join)，最后读[属性宏](GUIDE.md#attribute)和[函数式过程宏](GUIDE.md#function-macro)。
 
 ```sh
 cargo test --locked -p mini-tracing -p mini-tracing-macros

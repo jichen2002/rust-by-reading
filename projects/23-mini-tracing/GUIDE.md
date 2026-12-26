@@ -16,6 +16,28 @@
 
 从 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/src/lib.rs) 找到 `thread_local!`。这个标准库宏给每条线程提供独立的 `CURRENT`。同一线程上的多个异步任务仍然看见同一个槽位。如果任务 A 把身份写进去，挂起时一直留着，运行中的任务 B 就可能读到 A 的身份。
 
+#### `const { … }` 会让当前路径固定下来吗？
+
+`static CURRENT: RefCell<Option<Span>> = const { RefCell::new(None) };` 写在 `thread_local!` 内。右侧的 [`const` 块](https://doc.rust-lang.org/reference/expressions/block-expr.html#const-blocks) 要求初始表达式能在编译期求值。每条线程的初始状态都是 `None`。程序运行时，`CURRENT.with(…)` 才会把当前线程的槽位借给闭包，闭包仍能通过 `RefCell` 改变其中的值。对照入口的 `const ROOT: &str`，后者直接给固定文本取了名字。
+
+下面把路径简化成整数。父线程把槽位改为 7 后，新线程仍从空值开始，子线程写入的 9 也不会覆盖父线程的值。
+
+```rust
+use std::cell::RefCell;
+thread_local! {
+    static CURRENT: RefCell<Option<u32>> = const { RefCell::new(None) };
+}
+
+assert_eq!(CURRENT.with(|slot| slot.replace(Some(7))), None);
+std::thread::spawn(|| {
+    assert_eq!(CURRENT.with(|slot| slot.replace(Some(9))), None);
+    assert_eq!(CURRENT.with(|slot| *slot.borrow()), Some(9));
+}).join().unwrap();
+assert_eq!(CURRENT.with(|slot| *slot.borrow()), Some(7));
+```
+
+`slot.borrow()` 取得共享借用守卫。这里 `*slot.borrow()` 可以复制出整个 `Option<u32>`。实际的 `Span` 没有实现 `Copy`。要把当前值交给调用者，同时保留槽位里的值，本例会克隆 `Option<Span>`。回到 [10 的运行时借用检查](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow)，只要旧的共享借用仍在，`replace` 所需的独占访问就无法成立。
+
 `RefCell<Option<Span>>` 可以拆成三层。
 
 - `Span(Arc<str>)` 是元组结构体。`Span::clone` 克隆原子引用计数句柄，共享同一份路径文本。创建子路径则要分配新文本。
@@ -64,7 +86,7 @@ async move {
 | `this.inner.as_mut().poll(cx)` | `Pin<&mut F>` 原地轮询内部任务，复用调用者提供的 `Context` 和 Waker |
 | 返回 `Poll<F::Output>` | 无论 `Pending` 还是 `Ready(value)`，同步函数退出时都恢复旧值 |
 
-内层 `F` 可能没有实现 `Unpin`，`Box::pin` 保证它不随外层句柄移动。`type Output = F::Output` 让包装前后的异步结果类型一致。这里保留具体的泛型 `F`，没有使用 `dyn Future`。每个这样的包装仍有一次堆分配。
+内层 `F` 可能没有实现 `Unpin`，`Box::pin` 保证它不随外层句柄移动。`type Output = F::Output` 让包装前后的异步结果类型一致。包装器保留具体的泛型 `F`，调用内层 `poll` 时无须经由 `dyn Future` 动态分发。每层包装仍会调用一次 `Box::pin`，为本例中占用非零字节的 Future 分配堆空间。
 
 `Pending` 返回时已经恢复槽位，所以此后取消并丢弃 Future 也不会遗留它的上下文。若轮询发生 panic 并展开调用栈，守卫同样会析构。进程直接中止时没有这项保证。这个简化实现只在轮询期间安装跨度，内部 Future 的析构函数没有额外的进入逻辑。
 
@@ -100,6 +122,21 @@ async move {
 `yield_now` 提供一次让出机会，不保证哪条任务接下来运行。[tests/context.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/tests/context.rs) 刻意使用 `Barrier::new(2)`，让两条 Tokio 任务都到达屏障后才允许继续。每条任务还各自提交一条未绑定和一条绑定过的子任务，检查第一条得到 `None`，第二条保留原路径。
 
 `main` 按输入顺序保存句柄。`task.await` 产生 `Result<io::Result<[String; 3]>, JoinError>`。`map_err(io::Error::other)` 转换外层任务错误，第一个 `?` 取出内层结果，第二个 `?` 取出三行报告。它们都成功后才开始写标准输出。所以真实执行可以交错，输出仍然按请求分组。
+
+<a id="join"></a>
+
+#### `try_join!` 提前返回，另一条任务会停吗？
+
+[交错测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/tests/context.rs) 先调用两次 `tokio::spawn`。`a` 和 `b` 的类型都是 `JoinHandle<()>`，对应两个已提交的任务。此时 `tokio::try_join!(a, b)` 在当前测试任务中轮询**两个句柄**，每个句柄等待完成后给出 `Result<(), JoinError>`。
+
+| 句柄报告什么 | 宏的结果 | 另一方会怎样 |
+|---|---|---|
+| 一个返回 `Ok(())` | 还要等待另一个，两者成功才返回 `Ok(((), ()))` | 已完成的结果由宏保留，另一方仍有机会运行 |
+| 一个返回 `Err(error)` | 可立即返回 `Err(error)` | 若另一个任务尚未完成，按值传入的句柄会被丢弃，任务脱离该句柄继续由运行时管理 |
+
+例如一方在到达屏障前 panic，另一方就等不到它了。提前返回能让测试报告错误。要主动请求取消一个仍在运行的任务，需要保留句柄并调用 `abort()` 等方法。运行时关闭时，未完成的异步任务仍可能被取消。
+
+`try_join_error_leaves_the_other_task_running` 用两条 [`oneshot` 通道](https://docs.rs/tokio/latest/tokio/sync/oneshot/index.html) 固定先后次序。第一个任务被显式取消。第二个任务要等到 `try_join!` 返回错误后才会收到放行消息，它还能通过另一条通道回复“完成”。对照 [22 的 `join!` 与 `JoinSet`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/GUIDE.md#tasks)，判断取消行为前，先看传给宏的是哪种 Future，以及任务由谁持有。
 
 <a id="attribute"></a>
 
@@ -143,11 +180,11 @@ async fn sample() -> String {
 
 ### 5　函数式过程宏只替换一个表达式
 
-`const ROOT: &str = span_name!(" HTTP ");` 经展开得到 `const ROOT: &str = "http";`。`#[proc_macro]` 入口只有一份输入 token。`LitStr` 要求整个输入是一个字符串字面量，`value()` 先解析转义，`trim` 去掉两端空白，`to_ascii_lowercase` 转换 ASCII 大写字母。`bytes().all(…)` 逐字节检查允许字符，遇到第一个非法字节就停止。空迭代器调用 `all` 会得到 `true`，故还要单独拒绝空名字。
+`const ROOT: &str = span_name!(" HTTP ");` 经展开得到 `const ROOT: &str = "http";`。`#[proc_macro]` 入口接收一份 `TokenStream`，里面是调用时写在分隔符内的词法单元。`LitStr` 要求整个输入是一个字符串字面量，`value()` 先解析转义，`trim` 去掉两端空白，`to_ascii_lowercase` 转换 ASCII 大写字母。`bytes().all(…)` 逐字节检查允许字符，遇到第一个非法字节就停止。空迭代器调用 `all` 会得到 `true`，故还要单独拒绝空名字。
 
 `quote!(#value)` 把处理后的字符串生成为字面量。路径中的固定前缀无需运行时再校验。`span_name!("bad/name")` 会在编译期间失败，运行中拼出的编号则由样例程序负责。主库的两个 `compile_fail` 文档测试分别检查非法名称和把属性放到同步函数上的错误。
 
-把这两个宏放回前面读过的宏体系，可以看到它们各自获得什么输入。
+回看 [13 的宏匹配与展开](https://github.com/jichen2002/rust-by-reading/blob/master/projects/13-logmacro/GUIDE.md#expand) 和 [14 的派生宏入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/14-derive-builder/GUIDE.md#tokens)，从输入和输出区分这四种写法。
 
 | 形式 | 输入与输出 |
 |---|---|
@@ -159,5 +196,5 @@ async fn sample() -> String {
 ### 核对依据
 
 - 标准库的 [thread_local!](https://doc.rust-lang.org/std/macro.thread_local.html)、[RefCell::replace](https://doc.rust-lang.org/std/cell/struct.RefCell.html#method.replace)、[Drop](https://doc.rust-lang.org/std/ops/trait.Drop.html)、[Pin](https://doc.rust-lang.org/std/pin/)。
-- [Tokio spawn](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html)、[Barrier](https://docs.rs/tokio/latest/tokio/sync/struct.Barrier.html) 和真实追踪库的 [Instrument](https://docs.rs/tracing/latest/tracing/trait.Instrument.html)。
+- [Tokio spawn](https://docs.rs/tokio/latest/tokio/task/fn.spawn.html)、[Barrier](https://docs.rs/tokio/latest/tokio/sync/struct.Barrier.html)、[try_join!](https://docs.rs/tokio/latest/tokio/macro.try_join.html)、[JoinHandle](https://docs.rs/tokio/latest/tokio/task/struct.JoinHandle.html) 和真实追踪库的 [Instrument](https://docs.rs/tracing/latest/tracing/trait.Instrument.html)。
 - [Rust Reference 过程宏](https://doc.rust-lang.org/reference/procedural-macros.html)、[syn::ItemFn](https://docs.rs/syn/2/syn/struct.ItemFn.html)、[quote 插值](https://docs.rs/quote/1/quote/macro.quote.html)。
