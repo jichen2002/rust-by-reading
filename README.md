@@ -6,18 +6,20 @@
 
 每个项目都给出一份输入、精确输出、带中文注释的源码和一条失败路径。**只读即可**。点程序名看它做什么，点「导读」沿着一次执行看变量如何变化，点「源码」直接进入实现。
 
+**换一种读法**　[从一个问题出发，跨篇对照](READING.md) · [按语法、标准库和第三方库查讲解](READING.md#lookup)
+
 ## 第一阶段　从八个应用读懂基础语法
 
 | 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
 |---|---|---|---|
 | [01 · textstat](projects/01-textstat/) | 同一份文本，三项统计 | [导读](projects/01-textstat/GUIDE.md) · [源码](projects/01-textstat/src/) | [借用](projects/01-textstat/GUIDE.md#borrow) · [迭代器](projects/01-textstat/GUIDE.md#iter) · [表达式与解构](projects/01-textstat/GUIDE.md#tuple) |
 | [02 · minigrep](projects/02-minigrep/) | `loop`、`iter`、`lazy` 三种行搜索 | [导读](projects/02-minigrep/GUIDE.md) · [源码](projects/02-minigrep/src/) | [生命周期](projects/02-minigrep/GUIDE.md#borrow) · [闭包与 `&&str`](projects/02-minigrep/GUIDE.md#filter) · [惰性求值](projects/02-minigrep/GUIDE.md#lazy) · [作用域正反例](projects/02-minigrep/GUIDE.md#scope) |
-| [03 · spanfmt](projects/03-spanfmt/) | `90s` 规范化为 `1m 30s` | [导读](projects/03-spanfmt/GUIDE.md) · [源码](projects/03-spanfmt/src/) | [trait 与关联类型](projects/03-spanfmt/GUIDE.md#parse) · [穷尽匹配](projects/03-spanfmt/GUIDE.md#error) · [格式化](projects/03-spanfmt/GUIDE.md#display) |
+| [03 · spanfmt](projects/03-spanfmt/) | `90s` 规范化为 `1m 30s` | [导读](projects/03-spanfmt/GUIDE.md) · [源码](projects/03-spanfmt/src/) | [trait 与关联类型](projects/03-spanfmt/GUIDE.md#inference) · [穷尽匹配](projects/03-spanfmt/GUIDE.md#error) · [格式化](projects/03-spanfmt/GUIDE.md#display) |
 | [04 · tail](projects/04-tail/) | 从文件或管道保留末尾 N 行 | [导读](projects/04-tail/GUIDE.md) · [源码](projects/04-tail/src/) | [泛型与 where](projects/04-tail/GUIDE.md#generic) · [复用缓冲区](projects/04-tail/GUIDE.md#buffer) · [三种遍历](projects/04-tail/GUIDE.md#iter) |
 | [05 · slowlog](projects/05-slowlog/) | 按路由查询最慢请求 | [导读](projects/05-slowlog/GUIDE.md) · [源码](projects/05-slowlog/src/) | [派生宏](projects/05-slowlog/GUIDE.md#derive) · [错误传播](projects/05-slowlog/GUIDE.md#map) · [查询](projects/05-slowlog/GUIDE.md#query) · [函数式组合](projects/05-slowlog/GUIDE.md#fold) |
 | [06 · pargrep](projects/06-pargrep/) | 用固定数量的线程搜索多个文件 | [导读](projects/06-pargrep/GUIDE.md) · [源码](projects/06-pargrep/src/) | [闭包](projects/06-pargrep/GUIDE.md#capture) · [`'static`](projects/06-pargrep/GUIDE.md#static) · [动态分发](projects/06-pargrep/GUIDE.md#job) · [退出](projects/06-pargrep/GUIDE.md#shutdown) |
 | [07 · httpcheck](projects/07-httpcheck/) | 并发检查 HTTP 服务 | [导读](projects/07-httpcheck/GUIDE.md) · [源码](projects/07-httpcheck/src/) | [Future 与 .await](projects/07-httpcheck/GUIDE.md#future) · [任务](projects/07-httpcheck/GUIDE.md#tasks) · [并发上限](projects/07-httpcheck/GUIDE.md#limit) · [取消](projects/07-httpcheck/GUIDE.md#cancel) |
-| [08 · kvserve](projects/08-kvserve/) | 提供可恢复的 HTTP 键值存储 | [导读](projects/08-kvserve/GUIDE.md) · [源码](projects/08-kvserve/src/) | [所有权](projects/08-kvserve/GUIDE.md#memory) · [日志重放](projects/08-kvserve/GUIDE.md#journal) · [Axum 与通道](projects/08-kvserve/GUIDE.md#http) · [关闭](projects/08-kvserve/GUIDE.md#shutdown) |
+| [08 · kvserve](projects/08-kvserve/) | 提供可恢复的 HTTP 键值存储 | [导读](projects/08-kvserve/GUIDE.md) · [源码](projects/08-kvserve/src/) | [所有权](projects/08-kvserve/GUIDE.md#memory) · [日志重放](projects/08-kvserve/GUIDE.md#replay) · [Axum 与通道](projects/08-kvserve/GUIDE.md#http) · [关闭](projects/08-kvserve/GUIDE.md#shutdown) |
 
 ## 第二阶段　从组件读懂 Rust 的抽象机制
 
@@ -46,14 +48,16 @@
 
 ## 从一个问题开始
 
-- **既然都用迭代器，哪里发生了惰性求值？** 对照 [02 的三种搜索](projects/02-minigrep/src/lib.rs) 和 [05 的错误传播](projects/05-slowlog/GUIDE.md#map)。先找到谁在取下一项，再看异常时谁会停下来。
+这里列出十个适合快速对照的例子。更多路线见[完整知识索引](READING.md)，也可以直接看[生命周期](READING.md#r-lifetime)、[线程与关闭](READING.md#r-threads)、[并发限制](READING.md#r-limits)和[测试与边界](READING.md#r-tests)。
+
+- **既然都用迭代器，哪里发生了惰性求值？** 对照 [02 的三种搜索](projects/02-minigrep/GUIDE.md#lazy) 和 [05 的错误传播](projects/05-slowlog/GUIDE.md#collect)。先找到谁在取下一项，再看异常时谁会停下来。
 - **为什么同样返回一行，有时只需 `&str`，有时需要 `String`？** [02 借用原文](projects/02-minigrep/GUIDE.md#borrow)，[04 复用旧行缓冲区](projects/04-tail/GUIDE.md#buffer)，[06 把匹配行送回主线程](projects/06-pargrep/GUIDE.md#tasks)。区别在于结果被使用时，谁还持有那段字节。
-- **`impl` 后面跟的是哪一种类型？** 从 [03 的 trait 实现](projects/03-spanfmt/GUIDE.md#parse) 读到 [04 的参数与返回类型](projects/04-tail/GUIDE.md#generic)，再看 [08 的 HTTP 响应](projects/08-kvserve/GUIDE.md#http) 如何统一多个分支。
-- **闭包里看不见的参数从哪里来？** [02 中的 query](projects/02-minigrep/GUIDE.md#filter) 和 [05 中的 self](projects/05-slowlog/GUIDE.md#fold) 都来自外层。继续看 [06 的 move 闭包](projects/06-pargrep/GUIDE.md#capture) 和 [07 的 async move](projects/07-httpcheck/GUIDE.md#tasks)，比较谁持有环境，谁驱动执行。
-- **调用方不再等待，工作还会继续吗？** [07 收回未完成的请求](projects/07-httpcheck/GUIDE.md#cancel) 与 [08 的写入确认](projects/08-kvserve/GUIDE.md#journal) 展示了两种不同的取消语义。
+- **`impl` 后面跟的是哪一种类型？** 从 [03 的 trait 实现](projects/03-spanfmt/GUIDE.md#parse) 读到 [04 的参数与返回类型](projects/04-tail/GUIDE.md#generic)，再看 [08 的 HTTP 响应](projects/08-kvserve/GUIDE.md#response) 如何统一多个分支。
+- **闭包里看不见的参数从哪里来？** [02 中的 query](projects/02-minigrep/GUIDE.md#filter) 和 [05 中的 self](projects/05-slowlog/GUIDE.md#capture-self) 都来自外层。继续看 [06 的 move 闭包](projects/06-pargrep/GUIDE.md#capture) 和 [07 的 async move](projects/07-httpcheck/GUIDE.md#tasks)，比较谁持有环境，谁驱动执行。
+- **调用方不再等待，工作还会继续吗？** [07 收回未完成的请求](projects/07-httpcheck/GUIDE.md#cancel) 与 [08 的写入确认](projects/08-kvserve/GUIDE.md#cancel) 展示了两种不同的取消语义。
 - **`T`、`Self::Item`、`for<'a>` 和 `Reply<'a>` 分别由谁决定？** [09 的缓存](projects/09-lru-cache/GUIDE.md#bounds) 由调用者选键和值，[11 的迭代器](projects/11-iterkit/GUIDE.md#item) 由实现选定产出类型。[12 的回调](projects/12-middleware/GUIDE.md#hrtb) 要接受任意一次调用的借用，[22 的 GAT 对照](projects/22-mini-service/GUIDE.md#gat) 则允许返回类型随这次借用改变。
 - **为什么有时用 `impl Trait`，有时用 `dyn Trait`？** 先看 [12 如何用两种方式调用同一段逻辑](projects/12-middleware/GUIDE.md#dispatch)，再看 [22 把两条异步报价路径放进一个列表](projects/22-mini-service/GUIDE.md#dyn)。注意服务和它返回的 Future 各自在哪里选择实现。
-- **一个值移走后，原来的位置由谁管理？** [15 弹出数组元素](projects/15-mini-vec/GUIDE.md#invariant) 时缩短有效范围，[16 归还对象](projects/16-object-pool/GUIDE.md#drop) 时用 `None` 填回空位，再对照 [18 跨语言借用缓冲区](projects/18-rust-ffi/GUIDE.md#safety) 时哪些事情需要调用者保证。
+- **一个值移走后，原来的位置由谁管理？** [15 弹出数组元素](projects/15-mini-vec/GUIDE.md#unsafe) 时缩短有效范围，[16 归还对象](projects/16-object-pool/GUIDE.md#drop) 时用 `None` 填回空位，再对照 [18 跨语言借用缓冲区](projects/18-rust-ffi/GUIDE.md#safety) 时哪些事情需要调用者保证。
 - **任务等不到数据时，线程在做什么？** 对照 [17 用条件变量等待的线程](projects/17-bounded-queue/GUIDE.md#wait)、[19 返回 Pending 的任务](projects/19-mini-executor/GUIDE.md#wake)、[20 等待 TCP 事件的循环](projects/20-mini-reactor/GUIDE.md#reactor) 和 [21 从其他队列取任务的工作线程](projects/21-mini-runtime/GUIDE.md#steal)。
 - **同一条线程交替执行多个请求，上下文会串吗？** [23 的轮询包装](projects/23-mini-tracing/GUIDE.md#instrument) 解释进入与恢复的时机，[交错测试](projects/23-mini-tracing/tests/context.rs) 让两个任务共享一条线程，再看[同一个任务换到另一条线程](projects/23-mini-tracing/GUIDE.md#migration)后会读到什么。
 

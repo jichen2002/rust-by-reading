@@ -68,6 +68,8 @@ assert_eq!(ready.body.as_deref(), Some("新"));
 
 `defaulted` 按路径找辅助属性，用 `parse_args::<syn::Ident>()` 读取括号里的一个名字。未知或重复标记会返回 `syn::Error`。`unwrap_or_else(Error::into_compile_error)` 只在出错时调用转换函数，生成编译诊断。
 
+<a id="error-stages"></a>
+
 #### 同一段代码里的两个问号，分别从哪里返回？
 
 先圈出 `quote! { … }` 的边界。它把模板变成词法单元，`#id` 会插入字段名。模板中的 `?` 也会被写入生成的代码。以必填的 `body` 为例，生成的表达式可读作 `self.body.ok_or("缺少字段 body")?`。

@@ -2,7 +2,7 @@
 
 在 [入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/src/main.rs) 中搜索 `raw.parse::<Span>()` 和 `"{span}"`。两处都没写换算公式。沿着这两处的类型去 [库](https://github.com/jichen2002/rust-by-reading/blob/master/projects/03-spanfmt/src/lib.rs) 里找实现，就能看见标准库是如何使用自定义类型的。
 
-<a id="parse"></a>
+<a id="parse"></a><a id="p03-parse"></a>
 
 ## 1　从调用者选的类型找到对应实现
 
@@ -48,6 +48,8 @@ assert_eq!(Millis(90).to_string(), "90ms");
 ```
 
 这就是[孤儿规则](https://doc.rust-lang.org/reference/items/implementations.html#orphan-rules)在这里的作用。对 `Display` 这种没有其他类型实参的外部 trait，当前 crate 需要自己的类型。即使 `main.rs` 和 `lib.rs` 在同一个包里，它们也各自编译成独立的 crate。命令行可以使用库里的实现，不能在自己的 crate 里重新为库的 `Span` 定义 `Display`。
+
+<a id="inference"></a>
 
 ### parse 的返回类型从哪里来？
 
@@ -103,6 +105,8 @@ assert_eq!(b, c);
 `f: &mut Formatter<'_>` 中外层 `&mut` 让当前实现可以独占地向格式化器写入。`Formatter` 自己还带有生命周期参数，`'_` 让编译器推断它。两层借用各自有作用。`write!` 在这里直接写入 `f`，不用先为每段创建 `String`。`fmt::Result` 是 `Result<(), fmt::Error>`，表示向目标写入能否完成。解析错误早在构造 `Span` 时就已处理。
 
 回到入口，`writeln!` 向标准输出写入，可能得到 `io::Error`。`if let Err(error) = …` 只处理写入失败的情况。`ExitCode` 将结果交给进程调用者。若调用方希望得到拥有文本的字符串，`Display` 还会通过标准库提供的通用实现带来 `.to_string()`。同一个显示规则由此服务两种输出目标。
+
+<a id="cli-result"></a>
 
 ### 入口和测试怎样区分两类失败？
 

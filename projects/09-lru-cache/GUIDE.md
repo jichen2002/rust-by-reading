@@ -60,7 +60,7 @@ assert_eq!(capacity(&large), 3);
 
 `const N: usize` 声明编译时的值参数，`Slots<T, N>` 把类型和值一起传进去。无法直接拿运行时解析的容量去填这个 N。
 
-<a id="borrow"></a>
+<a id="borrow"></a><a id="p09-borrow"></a>
 
 ### 2　把 K、V、Q 换成实际类型
 
@@ -109,6 +109,8 @@ assert_eq!(keys.next(), Some("cart"));
 从调用者看，`get(&mut self, key: &Q) -> Option<&V>` 的返回引用依照方法省略规则跟随接收者。可将借用关系读成 `get<'a, 'q>(&'a mut self, key: &'q Q) -> Option<&'a V>`，这里沿用原来的 Q 和约束。查询词可以先释放，但若后面还要用这个值，就不能在中途再次可变借用缓存。新一次写入可能正好淘汰它。
 
 [集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/tests/cache.rs) 中还有一个容易看漏的引用层次。`c.put("a", 1)` 让 `K` 成为 `&str`，`keys()` 产出的 `&K` 就是 `&&str`。这里在迭代器上调用 `copied()`，每次复制出一个 `&str`，保留原字符串。稍后 `collect` 才消费这条惰性管线，得到可与 `["b", "a"]` 比较的向量。
+
+<a id="cost"></a>
 
 ### 4　这套表示的代价
 

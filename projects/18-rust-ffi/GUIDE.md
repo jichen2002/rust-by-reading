@@ -10,7 +10,7 @@
 | 4 | Rust 返回 C | C 在成功分支得到 11 | 读取局部计数，再扫描字节序列，累计两个 LF |
 | 5 | C 返回 Rust | Rust 得到初始化完成的 `Stats` | 输出三个数字，随后释放向量 |
 
-<a id="input"></a>
+<a id="input"></a><a id="p18-input"></a>
 
 ### 同一份输入，这次为什么读成字节？
 
@@ -76,6 +76,8 @@ assert!(std::ffi::CString::new(&input[..]).is_err());
 ```
 
 `CString` 需要为结尾的零字节保留特殊含义，这份输入中间的零会分割传统 C 字符串。本项目的 C 循环只检查下标和长度。`chars` 数的是 Unicode 标量值，组合字符可能包含多个标量值。
+
+<a id="uninit"></a>
 
 **输出的安全条件要反过来看。** `MaybeUninit::<Stats>::uninit()` 预留一个位置，此时还没有可读的 `Stats`。`as_mut_ptr` 把位置交给 C。C 也有一个尚未写入的 `size_t scalars`。先跟踪坏字节 `0xff`。
 

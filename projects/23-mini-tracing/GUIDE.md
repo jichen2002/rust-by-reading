@@ -16,6 +16,8 @@
 
 从 [lib.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/src/lib.rs) 找到 `thread_local!`。这个标准库宏给每条线程提供独立的 `CURRENT`。同一线程上的多个异步任务仍然看见同一个槽位。如果任务 A 把身份写进去，挂起时一直留着，运行中的任务 B 就可能读到 A 的身份。
 
+<a id="tls"></a>
+
 #### `const { … }` 会让当前路径固定下来吗？
 
 `static CURRENT: RefCell<Option<Span>> = const { RefCell::new(None) };` 写在 `thread_local!` 内。右侧的 [`const` 块](https://doc.rust-lang.org/reference/expressions/block-expr.html#const-blocks) 要求初始表达式能在编译期求值。每条线程的初始状态都是 `None`。程序运行时，`CURRENT.with(…)` 才会把当前线程的槽位借给闭包，闭包仍能通过 `RefCell` 改变其中的值。对照入口的 `const ROOT: &str`，后者直接给固定文本取了名字。
@@ -120,6 +122,8 @@ async move {
 | 请求 1 的父任务继续 | `http-1/handle` | 恢复为空 |
 
 `yield_now` 提供一次让出机会，不保证哪条任务接下来运行。[tests/context.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/23-mini-tracing/tests/context.rs) 刻意使用 `Barrier::new(2)`，让两条 Tokio 任务都到达屏障后才允许继续。每条任务还各自提交一条未绑定和一条绑定过的子任务，检查第一条得到 `None`，第二条保留原路径。
+
+<a id="nested-result"></a>
 
 `main` 按输入顺序保存句柄。`task.await` 产生 `Result<io::Result<[String; 3]>, JoinError>`。`map_err(io::Error::other)` 转换外层任务错误，第一个 `?` 取出内层结果，第二个 `?` 取出三行报告。它们都成功后才开始写标准输出。所以真实执行可以交错，输出仍然按请求分组。
 

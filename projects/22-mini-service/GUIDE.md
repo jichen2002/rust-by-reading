@@ -2,7 +2,7 @@
 
 先看 [catalog.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 中的 `Catalog::call`。它按请求延时，查苹果和梨的价格，再返回件数和总价。它没有决定并发上限、请求期限或输出格式。调用方为什么能把一套新的规则包在它外面，最后仍然只调用一次 `service.call(request).await`？
 
-<a id="input"></a>
+<a id="input"></a><a id="p22-input"></a>
 
 ### 从文件中的 `apple 2 20` 到一笔请求
 
@@ -15,6 +15,8 @@
 | `"apple"` | `product.into()` 产生独立的 `String` | 目标字段的类型决定转换方向，任务无需借用整份文件 |
 | `"2"` | `count.parse()` 解析成 `NonZeroU16` | 结构体的 `count` 字段约束了成功类型。零在解析阶段就被拒绝，报价时 `get()` 取回 `u16` |
 | `"20"` | 先解析为 `u32`，再由 `delay.into()` 扩为 `u64` | `Duration::from_millis` 要求毫秒数为 `u64`。此处扩宽无需处理失败 |
+
+<a id="nonzero"></a>
 
 对照组装服务的 `2.try_into().unwrap()`。`Limit::new` 要求 `NonZeroUsize`，没有后缀的 `2` 在这里推断为 `usize`。从 `usize` 转成 `NonZeroUsize` 要检查零值，故 `try_into` 返回 `Result`。这里可以直接 `unwrap`，因为常量 2 非零。下面把两种转换分开看，分别用 2 和 0 比较结果。
 
@@ -93,7 +95,7 @@ fn submit<S: Local>(service: &S) {
 
 这里没有要求每次 `call` 的 Future 都是 `'static`。任务自己拥有 `Arc`，在任务内部借它创建 Future，再等到借用结束。和 [07 中提交独立任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#tasks) 一样，外层任务拥有所需数据，内层调用可以短暂借用。
 
-<a id="layers"></a>
+<a id="layers"></a><a id="p22-layers"></a>
 
 ### 2　把三层泛型从里向外代入
 
@@ -120,7 +122,7 @@ fn submit<S: Local>(service: &S) {
 
 `reply.map_err(Timed::Inner)` 把枚举变体构造函数用作错误转换器。它只改内层失败，不触碰报价。计时器错误则由外层 `match` 处理，本项目只保留超时分类。
 
-<a id="order"></a>
+<a id="order"></a><a id="p22-order"></a>
 
 ### 3　排队的七十毫秒算不算超时？
 
@@ -201,7 +203,7 @@ fn choose(_: &dyn Service) {}
 
 `impl<S> DynQuotes for S where S: Service<…>` 一次适配所有满足约束的服务。`Box::pin` 把本次调用的状态机放进堆分配并固定它的位置，随后返回值被转换为统一的指针类型。列表只借用已有服务。每次调用要承担装箱和间接调用的代价，因此命令行主路径在组合已知时保留了泛型写法。
 
-<a id="tasks"></a>
+<a id="tasks"></a><a id="p22-tasks"></a>
 
 ### 6　最后看任务在哪里创建和回收
 
@@ -210,6 +212,8 @@ fn choose(_: &dyn Service) {}
 每个任务通过 `Arc::clone` 指向同一份已组装服务。若在循环里为每笔请求调用 `quotes()`，每个任务都会拥有独立信号量，无法限制整批处理的并发数。这里限制内层调用数，仍会为每行创建一个任务，和 [07 在提交前检查集合长度的方案](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#limit) 有不同的内存代价。
 
 留意测试与主程序的区别。`tokio::join!(inside.call(70), inside.call(70))` 在当前任务里并发轮询两个分支，两个分支都完成后，按参数顺序返回一对结果。这里没有创建两个独立任务。`quote_batch` 则用 `JoinSet::spawn` 分别提交任务，先完成的可以先被取走。
+
+<a id="join-error"></a>
 
 #### TIMEOUT 和取消任务，外层拿到的值一样吗？
 

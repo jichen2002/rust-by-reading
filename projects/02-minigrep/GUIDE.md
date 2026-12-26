@@ -2,7 +2,7 @@
 
 打开 [三个搜索函数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/lib.rs)，先看它们的返回类型。输入是同一份四行日志，命中第 2、4 行。现在只关心一个问题，**想把第 2 行交给调用者，必须把第 4 行也找出来吗？**
 
-<a id="borrow"></a>
+<a id="borrow"></a><a id="p02-borrow"></a>
 
 ## 1　循环结束后，向量里的字符在哪里？
 
@@ -60,7 +60,7 @@ fn first(text: &str, _query: &str) -> Option<&str> {
 
 闭包有两条获得数据的途径。`line` 在竖线之间，每检查一项就由 `filter` 重新传入。`query` 写在闭包体里，来自外层函数的局部绑定。闭包可以捕获它，普通的嵌套 `fn` 没有这种隐式环境。这里闭包只读查询词，借用局部绑定就够了。`collect` 在函数返回前完成全部调用，因此借用不会逃出函数。
 
-<a id="lazy"></a>
+<a id="lazy"></a><a id="p02-lazy"></a>
 
 ## 3　把消费点挪到调用者手里
 
@@ -75,6 +75,8 @@ fn deferred<'t, 'q>(text: &'t str, query: &'q str)
 ```
 
 源码多了一个 `move`。可以把迭代器想成带有两份状态的值，第一份是还没走完的 `Lines`，第二份是含有查询词引用的闭包。`move` 令闭包按值捕获 `query`。这里的值是 `&str`，实现了 `Copy`，复制引用即可。持有字符的 `String` 仍在调用者那里。换成捕获拥有字符的 `String`，按值捕获就会转移所有权。
+
+<a id="fn-traits"></a>
 
 **捕获方式和调用方式分开判断。** `move` 描述构造闭包时怎样取得环境。`Fn`、`FnMut`、`FnOnce` 描述调用时怎样使用环境。只读查询词的闭包能通过共享借用调用，满足 `Fn`，自然也能交给要求 `FnMut` 的 `filter`。若要顺便计数，下面的闭包每次都会修改环境，仍然符合 `FnMut`。
 
@@ -137,7 +139,7 @@ let first = {
 assert_eq!(first, Some("ERROR 登录超时"));
 ```
 
-<a id="cli"></a>
+<a id="cli"></a><a id="p02-cli"></a>
 
 ## 5　三条路径共用一个出口
 

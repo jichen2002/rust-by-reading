@@ -38,6 +38,8 @@ assert_eq!(owned, "青山有月");
 
 在服务里，存储线程刚回信就可以执行下一条删除命令。HTTP 任务却可能还没开始读回复。为允许两边独立前进，`Reply::Value(value.clone())` 创建一个拥有文本的 `String`。复制成本随值的字节数增长。若改用 `Arc<str>` 保存和返回不可变文本，可以用引用计数共享同一份内容，代价是每次克隆、释放都要更新共享计数。
 
+<a id="match-guard"></a>
+
 #### 什么时候需要匹配守卫
 
 `Command` 表示请求。`Get(String)` 携带一个键，`Write(Change)` 携带一次变更。`Change` 再分为带命名字段的 `Put { key, value }` 和 `Delete { key }`。只有后两种变更会出现在日志里。这样就能从类型上排除“重放一个 GET”的情况。
@@ -76,11 +78,15 @@ Command::Write(Change::Delete { key }) if !self.entries.contains_key(&key) => {
 
 `#[derive(Serialize, Deserialize)]` 是 serde 提供的派生宏，为 `Change` 生成序列化和反序列化实现。`#[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]` 指定 JSON 表示法。`op` 选择变体，`Put` 的标签是 `put`，不认识的字段会报错。serde 决定如何把类型交给格式实现，`serde_json` 负责具体的 JSON 读写。只给 `Change` 派生这两个 trait，就能让通道句柄和回复细节留在日志格式之外。
 
+<a id="replay"></a>
+
 #### 在下一次启动时倒着读这条路径
 
 `Server::open(path: impl AsRef<Path>)` 允许调用者提供能借作 `&Path` 的类型。这里既能接收命令行参数 `&OsString`，也能接收测试里的 `&PathBuf`。`Journal::open` 以可读、追加、必要时创建的方式打开文件，调用 `try_lock` 取得独占锁，再用 `Seek::rewind` 回到文件开头。读写共用文件，追加模式保证写入定位到末尾。锁由文件句柄持有，到它被释放为止。其他程序是否遵循文件锁受平台影响。
 
 `BufReader::new(&file)` 只借用文件。`replay` 接收 `impl BufRead`，所以测试可以直接送入 `&[u8]`。重放循环里有两个常见的所有权问题。
+
+<a id="read-limit"></a>
 
 **为什么 `(&mut reader).take(…)` 要写出借用？** `Read::take` 按值取得接收者，返回一个限制读取字节数的适配器。每轮显式传入短暂的 `&mut reader`，本轮结束时适配器被丢弃，下一轮还可以继续读原来的数据源。这里用的是 `Read::take`，同名的 `Iterator::take` 限制的是元素数量。下面的小例子完整演示一轮只读一部分。
 
@@ -115,6 +121,8 @@ assert_eq!(reader, b"def\n");
 
 在 [命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/src/main.rs)，`match args.next()` 先把未传端口和端口非法分开。`None` 才使用默认值 3000。若有参数，`OsString::to_str` 尝试借出 `&str`，`ok_or_else(usage)?` 在不能解码时才调用无参闭包构造错误。接着 `parse::<u16>()` 检查数字和范围，`map_err(|_| usage())?` 把具体解析错误替换成同一条用法提示。传入 `0` 则成功解析为 `u16`，由操作系统在绑定时分配端口。
 
+<a id="extract"></a>
+
 #### 拆开处理函数的参数
 
 在 `web.rs` 中，`get(read).put(put).delete(delete)` 把 HTTP 方法和处理函数关联到同一条路由。`.with_state(App { sender })` 向路由提供状态。`App` 通过 `#[derive(Clone)]` 获得克隆实现，克隆里面的发送端只会多一个指向同一队列的句柄。
@@ -128,6 +136,8 @@ assert_eq!(reader, b"def\n");
 将第一个形参改写为 `state: State<App>`，在函数体第一行再写 `let State(app) = state;`，就能看到类型和模式各自的职责。这里借助了普通 Rust 参数解构。真正从请求中取得数据的能力来自 Axum 的提取器实现。`String` 需要消费请求体，必须放在最后。提取失败时 Axum 已经产生错误响应，`put` 根本不会执行。
 
 `dispatch(app, key, |key| Command::Write(Change::Put { key, value }))` 中，闭包的形参 `key` 由 `dispatch` 在校验后传入，`value` 来自外层请求体。构造变更时必须移走 `value`，所以即使没写 `move`，编译器也会按值捕获它。`impl FnOnce(String) -> Command` 接受一个最多需要被调用一次的构造器。键不合法时一次也不会调用。GET 走相同入口，直接传 `Command::Get`，带一个字段的元组变体本身就可以当构造函数。
+
+<a id="reply"></a>
 
 #### 两次等待对应两种承诺
 
@@ -146,13 +156,15 @@ assert_eq!(reader, b"def\n");
 2. 收到 `Some(message)` 时，同时拆出命令和回信地址。循环体正常跑完后，回到条件处取下一条。
 3. 所有发送端都被丢弃且队列排空后，收到 `None`。模式不匹配，跳过循环体，执行循环后的 `Ok(())`。若循环体内 `self.execute(command)?` 出错，则从函数提前返回 `Err`，不会走到这个正常出口。
 
+<a id="response"></a>
+
 #### 为什么各分支都要转成 Response
 
 `put` 的 `-> impl IntoResponse` 隐藏一个具体返回类型。每个处理函数自己的具体类型要统一，和返回 `impl Iterator` 的函数一样。`dispatch` 让 `String`、`StatusCode`、`(StatusCode, &str)` 分别调用 Axum 的 `IntoResponse::into_response`，统一成 `Response`。这也解释了文件顶部为什么要把这个 trait 引入作用域。
 
 `Reply::Value(String::new())` 对应 200 和空响应体，`Reply::Missing` 对应 404。仅比较正文无法区分“空字符串”和“不存在”。
 
-<a id="cancel"></a>
+<a id="cancel"></a><a id="p08-cancel"></a>
 
 #### 已经入队，放弃等待后会怎样？
 
@@ -165,7 +177,7 @@ assert_eq!(reader, b"def\n");
 
 [存储单测](https://github.com/jichen2002/rust-by-reading/blob/master/projects/08-kvserve/src/store.rs) 中的 `queued_write_depends_on_previous_commit` 在两种情况下都先丢弃 B 的回信接收端，再运行存储循环。模拟日志记录每次提交尝试的键，分别得到 `["A", "B"]` 和 `["A"]`。测试能看到这份内部记录，客户端仅凭没有回执无法区分两种情况。
 
-<a id="shutdown"></a>
+<a id="shutdown"></a><a id="p08-shutdown"></a>
 
 ### 路径四　谁让等待中的线程结束
 

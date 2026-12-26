@@ -67,7 +67,7 @@ out.push_str(&text);
 assert_eq!(out, "tag=");
 ```
 
-<a id="drop"></a>
+<a id="drop"></a><a id="p16-drop"></a>
 
 ### 4　第二次申请失败时，第一个对象会去哪里？
 
@@ -96,6 +96,8 @@ assert_eq!(owned.capacity(), capacity);
 ```
 
 `(self.pool.reset)(&mut value)` 调用类型为 `fn(&mut T)` 的函数指针字段。小写 `fn` 表示函数指针，不能存放带捕获环境的闭包。这里传入 `String::clear`，它清空逻辑长度并保留分配的容量。最后 `push` 把对象送回空闲列表。
+
+<a id="fn-pointer"></a>
 
 #### 为什么测试还可以把闭包传给函数指针？
 

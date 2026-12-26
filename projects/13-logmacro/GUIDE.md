@@ -46,6 +46,8 @@ logmacro::emit(
 
 模板里的 `$( … ),*` 对每一对捕获结果生成一个元组，中间用逗号连接。`stringify!(route)` 取标识符的文本拼写，结果为 `&'static str`。这一步完全不要求有叫 `route` 的变量。`&(path)` 借的是一个 `&str`，`&(ms)` 借的是 `u64`。把它们都转为 `&dyn Display`，才能放进同一种元组组成的数组。调用 `emit` 时，数组的引用再转换成切片。若没有字段，空数组也能从形参获得目标类型。
 
+<a id="fields-json"></a>
+
 #### 从字段切片到 JSON 数组
 
 `emit` 接到 `fields: &[(&str, &dyn Display)]`，只在调用期间借用字段。以第二个字段为例，依次追踪 `elapsed_ms = ms` 怎样变成 `["elapsed_ms","500"]`。
@@ -57,7 +59,7 @@ logmacro::emit(
 | `(*key, value.to_string())` | `(&str, String)` | 复制字段名引用。标准库给实现 `Display` 的类型提供 `ToString`，格式化时由具体字段值决定显示内容 |
 | `collect()` | `Vec<(&str, String)>` | 左边的 `Vec<_>` 指定容器，元素类型从闭包返回值推出。到这里才开始遍历，重名字段也保留 |
 
-<a id="reborrow"></a>
+<a id="reborrow"></a><a id="p13-reborrow"></a>
 
 #### 为什么写完 JSON 还能补换行？
 

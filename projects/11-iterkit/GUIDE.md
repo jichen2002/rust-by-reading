@@ -16,11 +16,15 @@
 | `Deltas::new(source)` | `io::Result<Delta>` | 上游、上一个读数和结束标记 |
 | `.take(limit)` | `io::Result<Delta>` | 剩余可请求的项数 |
 
+<a id="parse-item"></a>
+
 #### `map` 里面的问号会让谁提前返回？
 
 `samples` 返回时，`reader.lines().enumerate().map(…)` 中的闭包还没有执行。索取样本时，闭包拿到 `(index, result)`，第二项是 `io::Result<String>`。`result.map_err(…)?` 在读取失败时给错误补上行号，保留底层的错误类别。这次 `?` 返回到闭包的调用者，迭代器于是交出 `Some(Err(error))`。成功时拿到这一行的 `String`，`line.trim()` 借出子串，整数解析失败则映射为 `io::ErrorKind::InvalidData`。
 
 用 [`samples` 的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/src/lib.rs) 可以看出上下游各自的选择。对 `"7\n\n9\n11"` 单独调用 `samples`，第二项是解析错误，再取一项仍会读到 9。套上 `Deltas` 后，第一项直接报告第二行的错误，以后都返回 `None`。最终决定进程失败退出的是 `main` 循环里的 `item?`。这与 [05 中保留或丢弃错误的策略](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#map) 可以相互对照。
+
+<a id="first"></a>
 
 #### 同一个 `first` 为什么能返回两种类型？
 
@@ -42,6 +46,8 @@ assert_eq!(borrowed.copied(), owned);
 ```
 
 `next(&mut self)` 要修改迭代器内部的进度，因此这里要写 `mut source`。`I::Item` 属于参数类型 `I`，在 `Deltas` 的实现里 `Self::Item` 属于 `Deltas<I>` 自己。两者不必相同。
+
+<a id="array-copy"></a>
 
 #### 按值迭代以后，旧的引用怎么还能用？
 
@@ -92,7 +98,7 @@ assert_eq!(owned, "A");
 
 `Iterator` 接口允许某些实现返回 `None` 后又给出新值。`FusedIterator` 是更强的承诺，第一次结束后永远结束。`Deltas` 的 `done` 使这个承诺成立，不依赖上游自己的行为，因此标记 trait 的实现体为空。
 
-<a id="lazy"></a>
+<a id="lazy"></a><a id="p11-lazy"></a>
 
 ### 3. 为何有坏行也能成功？
 

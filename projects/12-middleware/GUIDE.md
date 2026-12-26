@@ -2,7 +2,7 @@
 
 从 [lib.rs 的 stack](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/src/lib.rs) 读起。`PrefixLayer.layer(LimitLayer(2).layer(Echo))` 同时出现两个 `layer`。要理解第一行的结果，先分清创建对象和处理请求这两个时刻。
 
-<a id="layers"></a>
+<a id="layers"></a><a id="p12-layers"></a>
 
 ### 1　从内向外组装，从外向内调用
 

@@ -54,7 +54,7 @@ assert_eq!(&source[n..], b"ho ");
 
 `self: Pin<&mut Self>` 说明执行器提供固定的可变引用。这里 `Echo` 内只有普通字段，没有内部自引用，满足 `Unpin`，因此可用 `get_mut` 取得 `&mut Echo`。编译器知道 `stream` 和 `buffer` 是互不重叠的字段，允许同时可变借用 socket 和缓冲区来读入。
 
-<a id="reborrow"></a>
+<a id="reborrow"></a><a id="p20-reborrow"></a>
 
 #### `&mut *task` 为什么先解引用再借用？
 

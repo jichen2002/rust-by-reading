@@ -28,9 +28,13 @@
 2. 当元素字节数 `size_of::<T>() > 0` 且容量 `cap > 0` 时，`ptr` 指向独占的、按 `T` 对齐的整块分配。其余情况指针也要非空、对齐，但没有需要释放的存储。
 3. 每个仍在数组内的值都由它负责析构。取走的值交给调用者，不能重复释放。
 
+<a id="marker"></a>
+
 `NonNull<T>` 排除了空指针值。它无法证明目标已经初始化、存储仍有效或当前拥有独占访问权。`PhantomData<T>` 是零大小标记，让类型显式表达“逻辑上持有 T”，参与编译器对类型关系的判断。例如，含引用的类型能否用在要求更短借用的位置，涉及型变。当前结构已有 `Drop` 实现，编译器的析构检查已会考虑泛型 `T`，这里保留标记是为了写明拥有关系。
 
 标记本身不会执行元素析构，也不会让裸指针自动获得跨线程共享能力。编译器推导自动 trait 时也会考虑标记里的类型。可对照 [17 的 Send 和 Sync](https://github.com/jichen2002/rust-by-reading/blob/master/projects/17-bounded-queue/GUIDE.md#send)，以及 [21 用 `PhantomData<Rc<()>>` 限制执行器跨线程移动的例子](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/GUIDE.md#shutdown)。
+
+<a id="sized"></a>
 
 #### 元素满足 Sized，为什么还要检查字节数？
 
@@ -92,6 +96,8 @@ assert!(Layout::array::<u64>(usize::MAX).is_err());
 
 **弹出。** `self.len.checked_sub(1)?` 遇到 0 就从返回 `Option<T>` 的 `pop` 返回 `None`。非空时先缩短有效前缀，再用 `read()` 按值取出刚移出前缀的元素。`read` 不会清除槽里的旧字节，容器必须从此把它当成未初始化位置。`undo` 的成功路径里，取出的 `String` 在语句末释放。后来再追加“正文”时直接用 `write` 覆盖该位置即可。
 
+<a id="slice"></a>
+
 **借用。** `slice::from_raw_parts(ptr, len)` 要求同一块存储中的有效前缀，非空且对齐的指针，合法的总字节数，以及借用期间稳定的内容。若传入 `cap`，样例最后两个未初始化的槽也会被当成 `String`。`as_slice(&self) -> &[T]` 依靠生命周期省略把返回切片与 `&self` 关联起来。切片还要使用时，安全代码不能再借到 `&mut self` 去扩容。下面用接口相同的标准容器展示编译器阻止的调用顺序。
 
 ```compile_fail,E0502
@@ -101,7 +107,7 @@ lines.push(String::from("正文"));
 println!("{}", old[0]);
 ```
 
-<a id="drop"></a>
+<a id="drop"></a><a id="p15-drop"></a>
 
 ### 4. 数组离开作用域时会发生什么？
 
@@ -112,6 +118,8 @@ println!("{}", old[0]);
 最后看零大小类型。`()` 和没有字段的 `struct Flag;` 可以不占任何字节，但 `Flag` 仍然可以实现 `Drop`。这时本项目令 `cap = usize::MAX`，使用 `NonNull::dangling()` 提供对齐的非空占位指针。它没有关联的可读写字节，不能拿来访问非零大小的数据。零大小元素的逻辑数量由 `len` 记录，偏移的字节数始终是零。计数仍然要检查溢出，弹出和销毁仍要按元素个数执行。
 
 测试给 `Flag` 加上 `#[repr(align(64))]` 后追加 7 次，弹出并释放一个，再销毁整个容器。累计析构次数从 1 到 7。另一项测试使用带实际数据且按 256 字节对齐的类型，检查每轮扩容后的地址和取回的内容。
+
+<a id="drop-count"></a>
 
 #### 怎样验证“恰好释放一次”？
 

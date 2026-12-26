@@ -86,7 +86,7 @@ assert_eq!(kept, "a\n");
 
 另一种合法选择是 `line.clone()` 后把副本推入窗口。它能让单个读取缓冲区一直留在手边，代价是每行都要复制字符。当前做法把所有权交给窗口，再把淘汰的字符串拿来复用。
 
-<a id="iter"></a>
+<a id="iter"></a><a id="p04-iter"></a>
 
 ## 3　同一个 for，拿到的是引用还是值？
 
@@ -114,6 +114,8 @@ assert_eq!(output, "a\nb\n");
 - `for line in window` 取走整个窗口。`impl<T> IntoIterator for Window<T>` 选择 `Item = T`，再用 `IntoIter` 指定真正执行 `next` 的类型。`into_iter(self)` 把队列移出窗口，交给标准库实现。`write_tail` 正好用这种方式把 `String` 一行一行取走。
 
 最后，`write_all` 尝试写完每行的全部字节，`flush` 将待写内容交给下层。读阶段用 `?` 提前退出时根本不会进入写阶段。若最后刷新时才出错，函数仍需将错误交给调用者。[测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/tests/window.rs) 中的 `Broken` 专门模拟了这条路径。
+
+<a id="io-test"></a>
 
 ### 不打开文件，怎样确认没有读取或漏掉写入错误？
 

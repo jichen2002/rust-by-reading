@@ -1,5 +1,7 @@
 ## 一个任务说“稍后再来”，谁负责记住它？
 
+<a id="submit"></a>
+
 从 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/src/main.rs) 的 `executor.spawn(async move { … })` 开始。这里的 `spawn` 是本项目的普通方法，只把任务放入向量。读完输入后，`executor.run()` 才在当前线程轮询它们。[07 中 Tokio 的 `spawn`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#tasks) 提交后就可以由运行时独立调度。这里如果第二行格式错误，`parse(&line, i + 1)?` 会提前退出 `main`，第一份任务连第一页也没打印。
 
 <a id="yield-once"></a>
@@ -62,7 +64,7 @@ let mut cx = Context::from_waker(Waker::noop());
 assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
 ```
 
-<a id="wake"></a>
+<a id="wake"></a><a id="p19-wake"></a>
 
 ### 3　从一次 wake 回到下一次 poll
 
@@ -73,6 +75,8 @@ assert_eq!(tasks[0].as_mut().poll(&mut cx), Poll::Ready(3));
 3. `ready.recv()` 从标准库通道取出一个编号。暂时没有通知时，执行器线程在这里等待。不会反复遍历所有任务询问“现在好了吗”。
 4. `slots[id]` 中的 `Some((task, ticket))` 表示任务还在。执行器先清除排队标记，再轮询。顺序若反过来，`YieldOnce` 在轮询期间发出的通知会误以为自己还在队列里，于是没有下一次轮询。
 5. `Ready` 令槽位变成 `None`。保留下标可以让旧的 Waker 安全失效，`let Some(…) = … else { continue; };` 直接跳过过期编号。最后一个任务完成就退出，无须等所有外部 Waker 被释放。
+
+<a id="slot"></a>
 
 #### 解构时借了两个字段，怎么还能清空槽位？
 

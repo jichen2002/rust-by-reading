@@ -34,7 +34,7 @@ assert!(link.upgrade().is_none());
 
 `upgrade()` 产生 `Option<Rc<T>>`。成功时拿到一份新的强引用，示例中的 `copy` 就能独自保住字符串。最后一个强引用消失后，弱引用仍可能让控制信息留在分配里，但已不能取回字符串。根节点直接使用 `Weak::new()` 表示没有父目录。
 
-<a id="borrow"></a>
+<a id="borrow"></a><a id="p10-borrow"></a>
 
 ### 2　`&self` 怎么还能插入新文件？
 
@@ -88,6 +88,8 @@ assert_eq!(*a.borrow(), 1);
 | `write todo` | `Err(String::from("write 需要名称和内容"))` | 加上第 3 行的位置，提前返回，先前的报告也不会写到标准输出 |
 
 `replay` 先用 `map_err` 给失败补行号，`?` 成功时取出的类型是 `Option<String>`。接着 `if let Some(text)` 只处理需要输出的命令。空目录执行 `ls` 时得到 `Some(String::new())`，依然要输出一个换行。[`siblings_and_nested_paths_are_independent` 测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/src/tree.rs) 对比了这两种情形。
+
+<a id="split"></a>
 
 #### 写入空文本和漏写分隔空格有什么区别？
 

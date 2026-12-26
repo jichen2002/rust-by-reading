@@ -55,7 +55,7 @@ Ok(response.status())
 
 于是 `probe` 可以直接写 `async fn probe(...) -> Report`。一项失败已经是报告内容，下一项仍值得检查。`status` 中的 `?` 只结束了这一层调用。
 
-<a id="future"></a>
+<a id="future"></a><a id="p07-future"></a>
 
 ## 2　调用了异步函数，为什么函数体还没开始？
 
@@ -110,7 +110,7 @@ assert_eq!(count.get(), 1);
 
 [reqwest 的 Client](https://docs.rs/reqwest/0.12/reqwest/struct.Client.html) 内部使用 `Arc` 共享状态，克隆句柄可以复用连接池，无须再给每个任务建一套客户端。共享连接池不保证复用某一条 TCP 连接。样例服务明确返回 `Connection: close`。即便对端支持长连接，丢弃尚未读完的 HTTP/1 响应正文也可能让这条连接无法复用。
 
-<a id="tasks"></a>
+<a id="tasks"></a><a id="p07-tasks"></a>
 
 ## 4　`async move` 把什么交给了谁？
 
@@ -179,7 +179,7 @@ require_static(async move { borrowed.len() });
 
 这套方案用最多 `k` 个未回收的检查任务处理 `n` 项配置。配置与结果仍占用与 `n` 成正比的空间，最后还要排序。按完成顺序直接打印可以更早看到首行，但会失去固定顺序和取消时整批不输出的约定。
 
-<a id="cancel"></a>
+<a id="cancel"></a><a id="p07-cancel"></a>
 
 ## 6　Ctrl+C 到来时，谁还有权取消任务？
 
@@ -198,7 +198,7 @@ require_static(async move { borrowed.len() });
 
 [`shutdown`](https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html#method.shutdown) 请求取消剩下的任务，持续收回它们直到集合清空。清理过程忽略任务结果和这时观察到的 panic。正常结束时集合本来就空。取消可以停止本地继续等待，却无法收回对端已经接收的 GET，服务端可能还在处理它。
 
-<a id="cli"></a>
+<a id="cli"></a><a id="p07-cli"></a>
 
 ## 7　从第一行配置到最后一个退出码
 

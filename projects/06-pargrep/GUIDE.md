@@ -46,7 +46,7 @@ assert_eq!(names, ["A", "B"]);
 assert!(workers.is_empty());
 ```
 
-<a id="tasks"></a>
+<a id="tasks"></a><a id="p06-tasks"></a>
 
 ### 1. 闭包创建时带走了哪些数据？
 
@@ -246,7 +246,7 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 
 `pool.rs` 的测试用两条线程复现这个差别。第一项任务先发出“已经开始”的信号，然后等测试放行。测试在放行前要求第二项和第三项返回线程 ID。正确实现中，另一个工作线程连续接下这两项工作。若执行任务时仍持锁，第二项就无法返回。测试用通道安排先后，超时只负责让死锁表现为测试失败。
 
-<a id="order"></a>
+<a id="order"></a><a id="p06-order"></a>
 
 ### 6. 怎么让第二份报告先到、第一份报告先写？
 
@@ -283,7 +283,7 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 
 命令行入口返回 `io::Result<ExitCode>`。`Ok(ExitCode::FAILURE)` 表示所有报告都已处理完，其中有文件失败。写入失败等外层 `Err` 则交给运行时报告。前面已经写出的内容不会撤回。
 
-<a id="shutdown"></a>
+<a id="shutdown"></a><a id="p06-shutdown"></a>
 
 ### 7. 最后一个任务结束后，谁叫醒工作线程？
 
@@ -296,6 +296,8 @@ while let Ok(job) = queue.lock().unwrap().recv() {
 `thread::Builder::spawn` 创建线程失败时会返回错误。`ThreadPool::new` 先构造 `pool`，每成功启动一条线程就把句柄放进去。因此即使创建到一半就被 `?` 打断，已创建的线程也会由同一个析构流程回收。
 
 这套关闭方式有边界。输出失败时已提交的工作仍会继续，若某次读取一直不结束，`join` 也会一直等待。线程因为 panic 退出时，析构函数会忽略这次 `join` 的错误，继续等待其余线程。这个小型线程池没有补充工作线程或重试任务的机制。普通文件 IO 错误通过 `Result` 传递，不需要靠 panic 退出。
+
+<a id="gate"></a>
 
 ### 两条测试通道分别证明什么？
 

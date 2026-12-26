@@ -2,7 +2,7 @@
 
 在仓库根目录运行 `cargo run -q -p mini-runtime < projects/21-mini-runtime/fixtures/batches.txt`。第一批数据是 `api 24 312 160`。两条线程可以轮流处理这个任务，主线程最终收到的和是 496。一个任务交给下一条线程之前，上一条线程保存的局部变量去了哪里？
 
-<a id="future"></a>
+<a id="future"></a><a id="p21-future"></a>
 
 ### 1. 从 sum(values) 到任务表
 
@@ -62,7 +62,7 @@ let mut cx = Context::from_waker(Waker::noop());
 assert_eq!(job.as_mut().poll(&mut cx), Poll::Ready(496));
 ```
 
-<a id="wake"></a>
+<a id="wake"></a><a id="p21-wake"></a>
 
 ### 3. 唤醒来早了怎么办？
 
@@ -71,6 +71,8 @@ assert_eq!(job.as_mut().poll(&mut cx), Poll::Ready(496));
 先看 [`worker` 构造通知句柄的两步](https://github.com/jichen2002/rust-by-reading/blob/master/projects/21-mini-runtime/src/lib.rs)。`Arc::new(Ticket { … })` 的返回值已经是 `Arc<Ticket>`。下一行 `Waker::from(ticket)` 直接取走这份句柄，因为 `Ticket` 实现了标准库的 `Wake`。再由 `Context::from_waker(&waker)` 把它借给本轮轮询。
 
 [19 的执行器](https://github.com/jichen2002/rust-by-reading/blob/master/projects/19-mini-executor/GUIDE.md#wake) 还要在槽位里保留句柄，所以传给 `Waker::from` 的是 `Arc::clone(ticket)`。克隆后得到另一个指向同一对象的 `Arc<Ticket>`，类型没有多一层。
+
+<a id="ticket"></a>
 
 #### 多包一层 Arc 会怎样？
 
@@ -114,6 +116,8 @@ waker.wake();
 assert_eq!(rx.recv(), Ok(7));
 ```
 
+<a id="states"></a>
+
 #### 唤醒时任务在哪个状态？
 
 回到实际的 `Ticket`。按值调用 `wake` 会消耗这份句柄，`wake_by_ref` 则借用它。两条路径都尝试通过 `Weak<Shared>` 找到调度器，再处理这个任务 ID 的状态。
@@ -144,7 +148,7 @@ assert_eq!(rx.recv(), Ok(7));
 
 真正的 `poll` 发生在锁外。若持有调度锁调用 `poll`，`YieldOnce` 同步唤醒自己时会再次请求同一把锁，执行就无法正常向前推进。锁外调用也使不同任务可以并行计算。当前任务只有在 `poll` 主动返回后才能交出线程，工作窃取拿不到别的线程正在执行的那一次 `poll`。
 
-<a id="shutdown"></a>
+<a id="shutdown"></a><a id="p21-shutdown"></a>
 
 ### 5. 结果、关闭和异常
 
@@ -155,6 +159,8 @@ assert_eq!(rx.recv(), Ok(7));
 - **执行器关闭。** `Drop` 先持锁写入 `closing`，用 `std::mem::take` 把任务表替换为空表，再释放锁并通知所有线程。已经排队或挂起的 Future 在锁外析构，避免其析构逻辑再次唤醒任务时卡住。已经领取的任务允许执行完本轮，可能仍送出结果。线程发现关闭标志后不再领取下一项，所有者通过 `join` 等它们退出。
 
 如果一个 Future 保存了自己的 `Waker`，调度器拥有 Future，Future 又通过唤醒句柄指回调度器。`Ticket` 只持有弱引用，避免形成强引用环。关闭过程中若调度器还在，任务表已经清空，遗留通知找不到对应任务。最后一个强引用释放后，`upgrade` 直接返回 `None`。
+
+<a id="owner"></a>
 
 `Runtime` 上的 `PhantomData<Rc<()>>` 让所有者类型不能跨线程移动或共享，避免将执行器本身移到它创建的任务中，再尝试等待当前线程退出。真正供各工作线程共享的是 `Arc<Shared>`。这样的 API 只允许所有者提交任务，任务内部不能随意再创建同一执行器的子任务。
 
