@@ -45,6 +45,6 @@ cargo run -q -p iterkit -- projects/11-iterkit/fixtures/bad.txt
 
 1. [从 Item 读签名](GUIDE.md#item)　区分泛型参数和关联类型，读懂两层枚举。
 2. [沿着 next 算一个区间](GUIDE.md#next)　找到首个样本、新基准和错误终点。
-3. [检查实际消费量](GUIDE.md#lazy)　看 `take` 怎样改变错误的可见性。
+3. [检查实际消费量](GUIDE.md#lazy)　看 `take` 怎样改变错误的可见性，以及[测试如何统计上游样本](GUIDE.md#inspect)。
 
 在仓库根目录运行 `cargo test -p iterkit --locked`。测试既检查输出，也统计上游究竟交出了几项。

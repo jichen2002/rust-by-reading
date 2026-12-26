@@ -16,6 +16,14 @@
 | `Deltas::new(source)` | `io::Result<Delta>` | 上游、上一个读数和结束标记 |
 | `.take(limit)` | `io::Result<Delta>` | 剩余可请求的项数 |
 
+#### `map` 里面的问号会让谁提前返回？
+
+`samples` 返回时，`reader.lines().enumerate().map(…)` 中的闭包还没有执行。索取样本时，闭包拿到 `(index, result)`，第二项是 `io::Result<String>`。`result.map_err(…)?` 在读取失败时给错误补上行号，保留底层的错误类别。这次 `?` 返回到闭包的调用者，迭代器于是交出 `Some(Err(error))`。成功时拿到这一行的 `String`，`line.trim()` 借出子串，整数解析失败则映射为 `io::ErrorKind::InvalidData`。
+
+用 [`samples` 的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/src/lib.rs) 可以看出上下游各自的选择。对 `"7\n\n9\n11"` 单独调用 `samples`，第二项是解析错误，再取一项仍会读到 9。套上 `Deltas` 后，第一项直接报告第二行的错误，以后都返回 `None`。最终决定进程失败退出的是 `main` 循环里的 `item?`。这与 [05 中保留或丢弃错误的策略](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#map) 可以相互对照。
+
+#### 同一个 `first` 为什么能返回两种类型？
+
 `Deltas<I>` 的 `I` 是泛型参数。构造时传进哪一种上游，`I` 就是哪种具体类型。真实入口传入 `samples` 返回的迭代器，测试也可以给一个数组调用 `into_iter()`。结构体只是保存这些值，构造时还无须知道从哪里取下一项。
 
 到了 `impl<I> Iterator for Deltas<I>` 才提出 `where I: Iterator<Item = io::Result<u64>>`。`Item = …` 约束**上游**迭代器已经定义的关联类型，保证读到的一定是整数或 IO 错误。本层实现中写的 `type Item = io::Result<Delta>;` 则定义**下游**得到的元素类型。固定 `I` 以后，这个 `Deltas<I>` 实现只有一个 `Item`，使用者无法在每次调用时任选一种元素类型。
@@ -92,9 +100,23 @@ assert_eq!(owned, "A");
 
 对 `bad.txt` 只取一项时，第一次请求消耗两行，`take(1)` 的剩余额度变成 0。此后即使 `for` 再问一次，`take` 也直接回答 `None`。放开上限，下一次请求才会触发 `invalid` 的解析错误。缓冲读取器可能已经把后面的字节读进内存，**解析过几行**和底层做过几次系统调用是两个问题。
 
-测试中的 `inspect` 在上游交出元素时执行观察闭包，`Cell<usize>` 让闭包能通过共享引用更新计数，测试也能在迭代器仍然活着的时候读取计数。它只在当前线程中使用。构造后、第一次取值后、第二次取值后的计数分别是 0、2、3。
+[入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/11-iterkit/src/main.rs) 中 `parse()` 没写类型参数。`match` 两个分支的类型必须统一，另一个分支给出 `usize::MAX`，`Iterator::take` 也要求传入 `usize`。所以上限 `"0"` 可以通过解析，`"-1"` 会触发用法错误。`take(0)` 让文件内容完全不参与计算，但此前 `File::open` 仍然要成功。
 
-对 n 条合法采样，完整遍历产生至多 n−1 个区间。增量适配器只保留一个旧值和结束标记，输入侧还要容纳读缓冲和当前行。若要求整份文件都有效才能展示一条结果，可以先验证全部记录，代价是无法在读完之前交付第一个区间。
+<a id="inspect"></a>
+
+#### 测试怎样知道刚才解析了几行？
+
+单测 `requests_only_the_samples_needed_for_each_interval` 把 `inspect` 放在 `samples` 和 `Deltas` 之间。每当上游交出一项，[`Iterator::inspect`](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.inspect) 就把这一项的引用传给闭包，然后原样向下游交付。闭包参数 `_` 忽略 `&io::Result<u64>`，所以即使交来的是错误也会被计数。若把 `inspect` 移到 `Deltas` 后面，第一次取到区间时只会计到 1，无法验证上游消耗了两个样本。
+
+| 执行到 | 交给下游的区间数 | `count.get()` |
+|---|---|---|
+| 构造完毕 | 0 | 0 |
+| 第一次 `next` 后 | 1 | 2 |
+| 第二次 `next` 后 | 2 | 3 |
+
+这里 `Cell::new(0)` 的实参没有后缀，后续操作也没指定别的整数类型，因此推断为 `Cell<i32>`。`get` 复制出整数，`set` 写回新值，这两个方法都只要求 `&self`。闭包只共享借用 `count`，两次推进之间测试也能读取它。对照 [10 的 `RefCell` 守卫](https://github.com/jichen2002/rust-by-reading/blob/master/projects/10-treefs/GUIDE.md#borrow)，这里没有把内部整数的引用交给闭包，读写时无须保留借用守卫。
+
+零条样本不会产生区间。对 n ≥ 1 条合法采样，完整遍历产生 n−1 个区间。增量适配器只保留一个旧值和结束标记，输入侧还要容纳读缓冲和当前行。若要求整份文件都有效才能展示一条结果，可以先验证全部记录，代价是无法在读完之前交付第一个区间。
 
 ### 核对依据
 

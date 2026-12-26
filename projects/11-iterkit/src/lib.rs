@@ -5,12 +5,33 @@ use std::io::{self, BufRead};
 use std::iter::FusedIterator;
 
 /// 每次取一行并解析为无符号整数。失败时保留原始行号，空行也算错误。
+/// 解析错误是迭代器交出的一项，是否继续读取由调用者决定。对照同一份输入，
+/// `samples` 仍能继续读到 9，`Deltas` 拒绝跨过坏行计算差值。
+///
+/// ```rust
+/// use iterkit::{Deltas, samples};
+///
+/// // &[u8] 自身可以复制。两个读取器各自推进切片的位置，共享同一段只读字节。
+/// let input = &b"7\n\n9\n11"[..];
+/// let mut raw = samples(input);
+/// assert_eq!(raw.next().unwrap().unwrap(), 7);
+/// assert!(raw.next().unwrap().is_err());
+/// assert_eq!(raw.next().unwrap().unwrap(), 9);
+///
+/// let mut changes = Deltas::new(samples(input));
+/// assert!(changes.next().unwrap().is_err());
+/// assert!(changes.next().is_none());
+/// ```
 pub fn samples(reader: impl BufRead) -> impl Iterator<Item = io::Result<u64>> {
-    // lines 消耗 reader，返回的迭代器因此拥有读取器，可以离开这个函数。
+    // BufRead::lines 消耗 reader，迭代器因此拥有读取器。map 里的闭包在索取下一项时执行。
+    // enumerate 给每个读行结果配上从零开始的下标，闭包参数按值拆开 (usize, io::Result<String>)。
     reader.lines().enumerate().map(|(index, result)| {
         let number = index + 1;
+        // 读取失败时保留错误类别，补上行号。这个 ? 只会提前退出当前闭包，交出一个 Err。
         let line =
             result.map_err(|e| io::Error::new(e.kind(), format!("第 {number} 行读取失败: {e}")))?;
+        // trim 借用去掉两端空白的子串。parse 的错误来自整数解析，map_err 把它改成 InvalidData。
+        // 这里直接交出 Result，所以成功的 u64 和失败的 io::Error 都能离开这一轮的局部字符串。
         line.trim().parse::<u64>().map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -21,6 +42,7 @@ pub fn samples(reader: impl BufRead) -> impl Iterator<Item = io::Result<u64>> {
 }
 
 /// 两次相邻采样之间的变化。计数回退时把当前值当作重置后的新计数。
+// Debug 让断言能打印差异，PartialEq 按字段比较，Eq 还承诺相等关系具有自反性。
 #[derive(Debug, PartialEq, Eq)]
 pub struct Delta {
     /// 本区间增加的字节数，遇到重置时仅计入新计数。
@@ -71,6 +93,7 @@ where
             };
             // replace 写入本次读数并返回旧的 Option。首个样本只建立基准。
             let Some(last) = self.previous.replace(current) else {
+                // 回到当前 next 内部的 while，继续索取第二份读数。此时不能对调用者返回 None。
                 continue;
             };
             let reset = current < last;
@@ -91,11 +114,15 @@ mod tests {
 
     #[test]
     fn requests_only_the_samples_needed_for_each_interval() {
-        // inspect 在上游真的交出一项时才执行。Cell 允许测试在迭代器存活时读取计数。
+        // 0 没有后缀，也没有别的约束要求特定整数类型，故这里推断为 Cell<i32>。
+        // Cell 的 get 复制整数，set 替换整数。两者只借用 &self，观察闭包和断言可以共享 count。
         let count = std::cell::Cell::new(0);
+        // [..] 选取整个范围，前面的 & 借出字节切片。标准库已为 &[u8] 实现 BufRead。
+        // inspect 把 &io::Result<u64> 交给观察闭包，_ 忽略内容，原样本仍会交给 Deltas。
         let input = samples(&b"100\n160\n160\nbad\n"[..]).inspect(|_| count.set(count.get() + 1));
         let mut deltas = Deltas::new(input);
         assert_eq!(count.get(), 0);
+        // 两次 unwrap 分别要求“还有一项”和“这一项没有出错”。
         assert_eq!(deltas.next().unwrap().unwrap().bytes, 60);
         assert_eq!(count.get(), 2);
         assert_eq!(deltas.next().unwrap().unwrap().bytes, 0);
@@ -124,6 +151,7 @@ mod tests {
         let input = [Ok(u64::MAX), Ok(0), Ok(u64::MAX)];
         // 即使三项都是 Ok，元素的类型仍是 io::Result<u64>。io::Error 不能 Copy，
         // 所以这次按值迭代会移走整个数组，与导读中的 [u64; 2] 不同。
+        // collect 目标是 io::Result<Vec<Delta>>。全成功才交出向量，遇到第一个 Err 就停止收集。
         let changes = Deltas::new(input.into_iter())
             .collect::<io::Result<Vec<_>>>()
             .unwrap();
