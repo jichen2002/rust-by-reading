@@ -15,6 +15,7 @@
 | 位置 | 读者在这里能找到什么 |
 |---|---|
 | 根 README | 从哪个项目开始、有什么可读内容、按语法或场景跳转的入口 |
+| READING.md | 从具体问题沿路线读多篇，或按符号、标准库、依赖查到讲解小节 |
 | 项目 README | 用途、最短运行示例、样例输入和精确输出、异常行为、设计边界、源码入口 |
 | GUIDE.md | 跟随一次实际执行读语法、类型和所有权，给出必要的对照写法和核对依据 |
 | Cargo.toml | 首次引入新 crate 或 feature 时解释用途、选择理由、哪些能力来自依赖 |
@@ -23,6 +24,14 @@
 | book/ | 可选的连续阅读版，通过 mdBook 引用真实源码与导读 |
 
 小项目可合并功能说明与导读。复杂项目可增加 DESIGN.md，跟踪成功、失败、资源释放和关闭过程。不要让只有模板的空文件出现在阅读路径中。
+
+## 跨篇阅读与双向索引
+
+- 在讲解前放稳定的显式锚点，例如 `<a id="last-use"></a>`。小节拆分后保留原有入口。把新增的讲解放进 [知识索引](READING.md)，链接文字说明这次要观察的条件。
+- 阅读路线从一个问题开始，按条件的变化排列案例。每个出现过的项目都在 README 和导读开头链回该路线，另留速查入口。补充跨篇对照时，从目标小节链回原小节，读者可以双向核对同一条规则。
+- 导读和索引用引用式链接，例如 `[02 · 借用何时结束][p02-last-use]`。各文件末尾的定义按当前文件写相对路径，落到 GitHub 或 IDE 里的 `GUIDE.md#last-use`。主题路线用 `r-` 前缀。项目 README 不嵌入书稿，可以直接写相对链接。
+- 连续阅读版在引入正文前先引入 `book/links.md`。同名定义以先出现的为准，因此书内可以指向 `02-minigrep.md#last-use`。如果不同篇共用同一锚点名，在原锚点同行追加带篇号的别名，例如 `<a id="borrow"></a><a id="p02-borrow"></a>`，书内链接用别名，确保打印页也能定位。
+- 只改文字时可先用 `python3 tools/check_reading.py --source-only` 检查 Markdown。构建后再运行完整检查，核对普通页面与打印页。脚本只用 Python 3.10 及以上的标准库。它能检查跳转目标，仍需人工核对目标段落是否真正解释了链接中的问题。
 
 ## 怎么写一段解释
 
@@ -96,6 +105,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo doc --workspace --no-deps --locked
 mdbook build
+python3 tools/check_reading.py
 mdbook test
 ```
 
