@@ -1,5 +1,7 @@
 ## 一次调用为什么要穿过语言边界四次？
 
+**相关路线**　[内存与 FFI][r-memory] · [符号与库速查][lookup]
+
 `measure` 接收一份字节切片。先调用 C，C 再调用 Rust。里面的 Rust 函数把校验结果交还给 C，最后 C 把整份统计交回外层。这个分工让读者可以在同一趟运行中看到两个调用方向，以及错误原路返回的过程。
 
 | 次序 | 代码位置 | 谁持有数据 | 此时可以读什么 |
@@ -14,7 +16,7 @@
 
 ### 同一份输入，这次为什么读成字节？
 
-[01 的入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#input) 要直接按词统计，读入 `String` 时就要求文本是合法的 UTF-8。这里要观察 C 怎样转交编码错误，校验留给回调。沿 [`main.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/18-rust-ffi/src/main.rs) 读，注意前后两个 `?` 取出的类型不同。
+[01 的入口][p01-input] 要直接按词统计，读入 `String` 时就要求文本是合法的 UTF-8。这里要观察 C 怎样转交编码错误，校验留给回调。沿 [`main.rs`](https://github.com/jichen2002/rust-by-reading/blob/master/projects/18-rust-ffi/src/main.rs) 读，注意前后两个 `?` 取出的类型不同。
 
 | 位置 | 成功值 | 失败路径 |
 |---|---|---|
@@ -37,6 +39,8 @@ assert!(str::from_utf8(&bytes).is_err());
 
 这里的 `mut source` 允许读取过程把切片更新为尚未读过的后缀，原字节保持不变。换成[进程测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/18-rust-ffi/tests/cli.rs)里的管道，写完几字节还不足以表示输入结束。父进程在 `write_all` 所在语句末尾释放取出的写端，子进程才有机会读到 EOF，继续调用 `measure`。
 
+**回看**　[15 · 借用结束后，谁还负责数组里的值][p15-invariant]
+
 <a id="abi"></a>
 
 ### 1　先让双方说清楚同一份数据
@@ -55,6 +59,8 @@ assert!(str::from_utf8(&bytes).is_err());
 
 `unsafe extern "C" { … }` 是 Rust 对外部已有定义的声明，声明里的 `rbr_measure` 由 [C 文件](https://github.com/jichen2002/rust-by-reading/blob/master/projects/18-rust-ffi/c/measure.c) 提供。反方向由 Rust 定义 `pub unsafe extern "C" fn rbr_count_utf8`。`#[unsafe(no_mangle)]` 让链接符号使用约定的函数名。程序必须保证没有同名符号冲突，因此这里选用带项目前缀的名字。
 
+**回看**　[15 · 从槽位数算出分配布局][p15-allocation]
+
 <a id="safety"></a>
 
 ### 2　同一个 unsafe 在三个位置各管什么？
@@ -63,7 +69,7 @@ assert!(str::from_utf8(&bytes).is_err());
 2. 函数签名上的 `unsafe fn` 把安全前提交给调用方。Rust 不能仅凭 `*const u8` 知道这段存储还有多久有效。具体要求写在导出函数的安全说明里。
 3. 函数内部的 `unsafe { … }` 只围住需要额外证明的操作。旁边的注释分别说明谁提供地址、输入为什么仍可读、输出为什么可写。普通的边界检查与错误处理仍写成安全代码。
 
-`input.as_ptr()` 和 `input.len()` 来自同一份切片。C 只在调用期间读输入。若 C 想在稍后异步使用地址，这个接口就不够了，需要重新约定由谁持有分配、何时释放。与 [15 的动态数组](https://github.com/jichen2002/rust-by-reading/blob/master/projects/15-mini-vec/GUIDE.md#invariant) 相同，指针值还在并不能保证它指向的对象还在。
+`input.as_ptr()` 和 `input.len()` 来自同一份切片。C 只在调用期间读输入。若 C 想在稍后异步使用地址，这个接口就不够了，需要重新约定由谁持有分配、何时释放。与 [15 的动态数组][p15-slice] 相同，指针值还在并不能保证它指向的对象还在。
 
 **空输入是一个容易漏掉的差异。** 头文件允许空指针搭配长度 0。`slice::from_raw_parts` 即使构造空切片也要求非空且对齐。因此先判断长度，为零时直接用 `&[]`。非零时检查地址与长度上界，再依靠调用约定保证字节已初始化且位于同一分配中。下面只用安全 Rust 展示指针与长度共同表达的内容。
 
@@ -87,6 +93,8 @@ assert!(std::ffi::CString::new(&input[..]).is_err());
 
 只有全部字段写完，C 才能返回 0。此时 `assume_init` 取出值。它不会帮忙检测哪个字段没写过，正确性取决于刚才核对过的所有成功路径。错误码也避免把 Rust 的错误对象跨语言传递。导出入口没有依赖输入的 `unwrap`，程序不能指望 Rust 的 panic 穿过普通 C 调用边界后还能正常返回。
 
+**回看**　[15 · 从裸指针读走一个元素后怎样记账][p15-unsafe]
+
 <a id="build"></a>
 
 ### 3　Cargo 如何把两份实现接在一起？
@@ -95,4 +103,15 @@ assert!(std::ffi::CString::new(&input[..]).is_err());
 
 两条 `cargo::rerun-if-changed` 通知 Cargo 在头文件或 C 源码变化后重新执行脚本。它们能触发重新构建，无法替代核对 ABI。测试从 Rust 安全入口实际穿过 C，再对照 Rust 标准库算出的结果，另有一例用旧值填满输出结构体，确认解码失败时三个字段都未改变。
 
+**回看**　[14 · 从词法单元识别结构体和字段][p14-tokens]
+
 核对 [外部块](https://doc.rust-lang.org/reference/items/external-blocks.html)、[unsafe 属性](https://doc.rust-lang.org/edition-guide/rust-2024/unsafe-attributes.html)、[切片构造的安全条件](https://doc.rust-lang.org/std/slice/fn.from_raw_parts.html)、[MaybeUninit](https://doc.rust-lang.org/std/mem/union.MaybeUninit.html) 和 [cc](https://docs.rs/cc/latest/cc/)。
+
+[lookup]: ../../READING.md#lookup
+[p01-input]: ../01-textstat/GUIDE.md#input
+[p14-tokens]: ../14-derive-builder/GUIDE.md#tokens
+[p15-allocation]: ../15-mini-vec/GUIDE.md#allocation
+[p15-invariant]: ../15-mini-vec/GUIDE.md#invariant
+[p15-slice]: ../15-mini-vec/GUIDE.md#slice
+[p15-unsafe]: ../15-mini-vec/GUIDE.md#unsafe
+[r-memory]: ../../READING.md#r-memory

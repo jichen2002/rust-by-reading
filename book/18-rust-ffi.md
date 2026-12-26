@@ -2,6 +2,8 @@
 
 怎样约定 C ABI、缓冲区长度、生命周期和错误码，并验证两边一致？ [使用说明、输入样本与测试](https://github.com/jichen2002/rust-by-reading/tree/master/projects/18-rust-ffi)
 
+{{#include links.md}}
+
 {{#include ../projects/18-rust-ffi/GUIDE.md}}
 
 ## 对照完整源码
