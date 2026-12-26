@@ -1,12 +1,14 @@
 ## 一件苹果的报价经过了哪些类型？
 
+**相关路线**　[泛型与关联类型][r-types] · [静态与动态分发][r-dispatch] · [守卫与析构][r-guards] · [并发限制][r-limits] · [取消与回执][r-cancel] · [符号与库速查][lookup]
+
 先看 [catalog.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 中的 `Catalog::call`。它按请求延时，查苹果和梨的价格，再返回件数和总价。它没有决定并发上限、请求期限或输出格式。调用方为什么能把一套新的规则包在它外面，最后仍然只调用一次 `service.call(request).await`？
 
 <a id="input"></a><a id="p22-input"></a>
 
 ### 从文件中的 `apple 2 20` 到一笔请求
 
-[命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/main.rs) 和 [07 的入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#cli) 都用 `#[tokio::main(flavor = "current_thread")]`。运行时在当前线程推进任务。`fs::read_to_string` 和 `Write::write_all` 都是同步操作，分别在提交第一笔报价之前和成功回收全部报价之后执行。
+[命令行入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/main.rs) 和 [07 的入口][p07-cli] 都用 `#[tokio::main(flavor = "current_thread")]`。运行时在当前线程推进任务。`fs::read_to_string` 和 `Write::write_all` 都是同步操作，分别在提交第一笔报价之前和成功回收全部报价之后执行。
 
 `Request::parse` 先借用输入行的三个词，构造请求时再决定哪些值要自己持有。
 
@@ -49,6 +51,8 @@ let n = 2_u16;
 let permits: NonZeroUsize = usize::from(n).try_into().unwrap();
 assert_eq!(permits.get(), 2);
 ```
+
+**回看**　[09 · 用 `ok` 把不同失败合成缺失][p09-capacity]
 
 <a id="service"></a>
 
@@ -93,7 +97,7 @@ fn submit<S: Local>(service: &S) {
 | `R: Send` | 中间件生成的 Future 会拥有请求，例如持有它等待许可 |
 | `impl Future<...> + Send` | 内层请求的 Future 在等待时保存在外层任务里，外层也要能够移动 |
 
-这里没有要求每次 `call` 的 Future 都是 `'static`。任务自己拥有 `Arc`，在任务内部借它创建 Future，再等到借用结束。和 [07 中提交独立任务](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#tasks) 一样，外层任务拥有所需数据，内层调用可以短暂借用。
+这里没有要求每次 `call` 的 Future 都是 `'static`。任务自己拥有 `Arc`，在任务内部借它创建 Future，再等到借用结束。和 [07 中提交独立任务][p07-tasks] 一样，外层任务拥有所需数据，内层调用可以短暂借用。
 
 <a id="layers"></a><a id="p22-layers"></a>
 
@@ -122,6 +126,8 @@ fn submit<S: Local>(service: &S) {
 
 `reply.map_err(Timed::Inner)` 把枚举变体构造函数用作错误转换器。它只改内层失败，不触碰报价。计时器错误则由外层 `match` 处理，本项目只保留超时分类。
 
+**对照阅读**　[05 · 先看接收者再判断 `map` 何时执行][p05-fold] · [23 · 用 `??` 逐层取出任务和业务结果][p23-nested-result]
+
 <a id="order"></a><a id="p22-order"></a>
 
 ### 3　排队的七十毫秒算不算超时？
@@ -135,9 +141,13 @@ fn submit<S: Local>(service: &S) {
 | 100 ms | 第二笔还可以继续 | 第二笔超时 |
 | 140 ms | 两笔均已成功 | 第二笔的等待已经结束 |
 
+`slots` 是 Tokio 的计数信号量 `tokio::sync::Semaphore`。每次 `acquire` 成功就借出一张许可，许可用完时，下一位申请者要等待有人归还。
+
 `Limit::call` 中的 `let _permit = self.slots.acquire().await...;` 把许可绑定到局部变量。下划线前缀表示不在后文显式读取这个名字，许可仍然存在。换成 `let _ = ...;` 就没有绑定，语句一结束许可就被释放，限制会失效。
 
-正常返回、业务出错或外层超时丢弃等待中的 Future 时，许可守卫都会随作用域结束而归还。这与 [16 中的对象池守卫](https://github.com/jichen2002/rust-by-reading/blob/master/projects/16-object-pool/GUIDE.md#drop) 相同。计时器不能抢占一段长期不让出执行权的同步计算，也不能撤销一个外部系统已完成的操作。本例只等待计时器和查价，无需回滚业务状态。
+正常返回、业务出错或外层超时丢弃等待中的 Future 时，许可守卫都会随作用域结束而归还。这与 [16 中的对象池守卫][p16-drop] 相同。计时器不能抢占一段长期不让出执行权的同步计算，也不能撤销一个外部系统已完成的操作。本例只等待计时器和查价，无需回滚业务状态。
+
+**对照阅读**　[12 · 中间件顺序怎样决定 404 是否扣额度][p12-layers] · [23 · 每次轮询结束时恢复原有上下文][p23-instrument]
 
 <a id="gat"></a>
 
@@ -175,13 +185,15 @@ assert_eq!(catalog.first(), None);
 
 原程序的任务需要把结果带回 `JoinSet`。用拥有数据的 `String` 可以独立于价目表存活，避免把任务内部的局部借用送到外部。是否需要 GAT，取决于结果类型是否需要随借用改变。
 
+**回看**　[12 · 一份回调接受每一轮不同的借用][p12-hrtb]
+
 <a id="dyn"></a>
 
 ### 5　如果运行时才能决定走哪条报价路径呢？
 
 现在同一件商品有两种展示方式。常规服务要显示件数和金额，简版服务只需要金额，而且少一层并发限制。打开 [catalog.rs 的对照测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs)，沿着 `two_service_types_can_share_one_list` 读。对同一行 `apple 2 20`，它们分别返回 `OK 2 件 600 分` 和 `600 分`。
 
-这两个值拥有不同的中间件类型。能否沿用 [12 的动态分发](https://github.com/jichen2002/rust-by-reading/blob/master/projects/12-middleware/GUIDE.md#dispatch)，把它们装进同一个列表？即使指定完所有关联类型，原接口的 `call` 仍返回 `impl Future`。不同实现可以生成不同形状的状态机。这个方法不能通过 `dyn Service` 调用，编译器会拒绝下面的简化写法。
+这两个值拥有不同的中间件类型。能否沿用 [12 的动态分发][p12-dispatch]，把它们装进同一个列表？即使指定完所有关联类型，原接口的 `call` 仍返回 `impl Future`。不同实现可以生成不同形状的状态机。这个方法不能通过 `dyn Service` 调用，编译器会拒绝下面的简化写法。
 
 ```compile_fail,E0038
 trait Service {
@@ -209,9 +221,11 @@ fn choose(_: &dyn Service) {}
 
 `quote_batch` 先调用 `collect::<Result<_, _>>()?`。外层 `Result` 收集每行的验证结果，遇到首个错误停止。成功时由左边的 `Vec<_>` 推断出 `Vec<Request>`，然后才会提交任务。`Request` 拥有商品名，方便进入 `async move`。
 
-每个任务通过 `Arc::clone` 指向同一份已组装服务。若在循环里为每笔请求调用 `quotes()`，每个任务都会拥有独立信号量，无法限制整批处理的并发数。这里限制内层调用数，仍会为每行创建一个任务，和 [07 在提交前检查集合长度的方案](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#limit) 有不同的内存代价。
+每个任务通过 `Arc::clone` 指向同一份已组装服务。若在循环里为每笔请求调用 `quotes()`，每个任务都会拥有独立信号量，无法限制整批处理的并发数。这里限制内层调用数，仍会为每行创建一个任务，和 [07 在提交前检查集合长度的方案][p07-limit] 有不同的内存代价。
 
 留意测试与主程序的区别。`tokio::join!(inside.call(70), inside.call(70))` 在当前任务里并发轮询两个分支，两个分支都完成后，按参数顺序返回一对结果。这里没有创建两个独立任务。`quote_batch` 则用 `JoinSet::spawn` 分别提交任务，先完成的可以先被取走。
+
+结合 [23 · `try_join!` 提前返回的例子][p23-join]，再看两个分支如果持有的是已提交任务的句柄，等待到一半退出会发生什么。
 
 <a id="join-error"></a>
 
@@ -225,11 +239,34 @@ fn choose(_: &dyn Service) {}
 | `Some(Err(error))` | 任务被取消，或任务发生了被 Tokio 捕获的 panic。此时拿不到二元组 | `map_err` 将错误转成字符串，`?` 让整批提前返回 `Err` |
 | `None` | 集合为空。还有未完成的任务时，`join_next` 会等待 | 结束循环，用 `rows.concat()` 按输入顺序合并各行 |
 
-当前报价流程没有主动取消任务的分支。超时丢弃的是内层调用的 Future，外层任务还要把结果格式化。对照 [07 的取消语义](https://github.com/jichen2002/rust-by-reading/blob/master/projects/07-httpcheck/GUIDE.md#cancel) 和 [`catalog.rs` 的两个测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 可以分别看到两层结果。
+当前报价流程没有主动取消任务的分支。超时丢弃的是内层调用的 Future，外层任务还要把结果格式化。对照 [07 的取消语义][p07-cancel] 和 [`catalog.rs` 的两个测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/22-mini-service/src/catalog.rs) 可以分别看到两层结果。
 
 - `reports_success_missing_and_timeout_in_input_order` 走真实报价路径，确认包含 `TIMEOUT` 的整批仍能成功。
 - `join_errors_distinguish_cancellation_and_panic` 单独控制任务集合。先取消一个不会自行结束的任务，再让另一个任务 panic，分别用 [`JoinError`](https://docs.rs/tokio/latest/tokio/task/struct.JoinError.html) 的 `is_cancelled()` 和 `is_panic()` 验证原因。
 
+**对照阅读**　[08 · 客户端放弃等待后写入还会继续吗][p08-cancel] · [23 · 丢弃任务句柄后任务还会运行吗][p23-join]
+
 ### 核对依据
 
 [trait 中的异步方法与 Send](https://blog.rust-lang.org/2023/12/21/async-fn-rpit-in-traits/) · [关联类型与 GAT](https://doc.rust-lang.org/reference/items/associated-items.html#associated-types) · [Sync](https://doc.rust-lang.org/std/marker/trait.Sync.html) · [Semaphore::acquire](https://docs.rs/tokio/latest/tokio/sync/struct.Semaphore.html#method.acquire) · [timeout](https://docs.rs/tokio/latest/tokio/time/fn.timeout.html) · [Tokio 测试时间](https://docs.rs/tokio/latest/tokio/time/fn.pause.html) · [trait 的动态分发条件](https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility) · [trait 对象的默认生命周期](https://doc.rust-lang.org/reference/lifetime-elision.html#default-trait-object-lifetimes)
+
+[lookup]: ../../READING.md#lookup
+[p05-fold]: ../05-slowlog/GUIDE.md#fold
+[p07-cancel]: ../07-httpcheck/GUIDE.md#cancel
+[p07-cli]: ../07-httpcheck/GUIDE.md#cli
+[p07-limit]: ../07-httpcheck/GUIDE.md#limit
+[p07-tasks]: ../07-httpcheck/GUIDE.md#tasks
+[p08-cancel]: ../08-kvserve/GUIDE.md#cancel
+[p09-capacity]: ../09-lru-cache/GUIDE.md#capacity
+[p12-dispatch]: ../12-middleware/GUIDE.md#dispatch
+[p12-hrtb]: ../12-middleware/GUIDE.md#hrtb
+[p12-layers]: ../12-middleware/GUIDE.md#layers
+[p16-drop]: ../16-object-pool/GUIDE.md#drop
+[p23-instrument]: ../23-mini-tracing/GUIDE.md#instrument
+[p23-join]: ../23-mini-tracing/GUIDE.md#join
+[p23-nested-result]: ../23-mini-tracing/GUIDE.md#nested-result
+[r-cancel]: ../../READING.md#r-cancel
+[r-dispatch]: ../../READING.md#r-dispatch
+[r-guards]: ../../READING.md#r-guards
+[r-limits]: ../../READING.md#r-limits
+[r-types]: ../../READING.md#r-types

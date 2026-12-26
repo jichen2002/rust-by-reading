@@ -4,6 +4,8 @@
 
 [基础服务与组装](src/catalog.rs) · [异步 trait 与中间件](src/service.rs) · [命令行](src/main.rs) · [中文导读](GUIDE.md) · [集成测试](tests/cli.rs)
 
+**跨篇阅读**　[泛型与关联类型](../../READING.md#r-types) · [静态与动态分发](../../READING.md#r-dispatch) · [守卫与析构](../../READING.md#r-guards) · [并发限制](../../READING.md#r-limits) · [取消与回执](../../READING.md#r-cancel) · [知识速查](../../READING.md#lookup)
+
 ## 一批报价
 
 在仓库根目录运行。
