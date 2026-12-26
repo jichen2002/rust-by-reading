@@ -29,13 +29,17 @@ cargo test --workspace --locked
 
 安装 [mdBook](https://rust-lang.github.io/mdBook/guide/installation.html) 后可运行 `mdbook build`，用浏览器打开 `target/book/index.html`，在同一页查看完整程序和讲解。`mdbook test` 会检查书中的 Rust 示例。
 
-## 阅读路线
+## 阅读路线与概念索引
 
-| 阶段 | 内容 | 进度 |
-|---|---|---|
-| 01 | `textstat`　从表达式、借用和迭代器读懂一个命令行程序 | [已发布](projects/01-textstat/) |
-| 02–04 | `minigrep`、`spanfmt`、`tail`　生命周期、trait、泛型和标准库接口 | 规划中 |
-| 05–06 | `slowlog`、`pargrep`　函数式组合、错误处理、闭包和线程 | 规划中 |
-| 07–08 | `httpcheck`、`kvserve`　异步任务、HTTP 与持久化服务 | 规划中 |
+| 程序与运行示例 | 做什么 | 沿源码读 | 重点概念 |
+|---|---|---|---|
+| [01 · textstat](projects/01-textstat/) | 同一份文本，三项统计 | [导读](projects/01-textstat/GUIDE.md) · [源码](projects/01-textstat/src/) | 表达式、借用、迭代器与 `?` |
+| [02 · minigrep](projects/02-minigrep/) | `loop`、`iter`、`lazy` 三种行搜索 | [导读](projects/02-minigrep/GUIDE.md) · [源码](projects/02-minigrep/src/) | [生命周期](projects/02-minigrep/GUIDE.md#borrow) · [闭包与 `&&str`](projects/02-minigrep/GUIDE.md#filter) · [惰性求值](projects/02-minigrep/GUIDE.md#lazy) · [作用域正反例](projects/02-minigrep/GUIDE.md#scope) |
+| 03 · spanfmt | `90s` 规范化为 `1m 30s` | 规划中 | |
+| 04 · tail | 从文件或管道保留末尾 N 行 | 规划中 | |
+| 05 · slowlog | 按路由查询最慢请求 | 规划中 | |
+| 06 · pargrep | 用固定数量的线程搜索多个文件 | 规划中 | |
+| 07 · httpcheck | 并发检查 HTTP 服务 | 规划中 | |
+| 08 · kvserve | 提供可恢复的 HTTP 键值存储 | 规划中 | |
 
 编写和维护要求见 [AGENTS.md](AGENTS.md)。

@@ -1,0 +1,137 @@
+## 沿着一条 ERROR 读三遍
+
+打开 [三个搜索函数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/lib.rs)，先看它们的返回类型。输入是同一份四行日志，命中第 2、4 行。现在只关心一个问题，**想把第 2 行交给调用者，必须把第 4 行也找出来吗？**
+
+<a id="borrow"></a>
+
+## 1　循环结束后，向量里的字符在哪里？
+
+读 `find_loop<'text>(text: &'text str, query: &str) -> Vec<&'text str>` 时，先遮住所有 `'text`。函数借两段字符串，交回一个装有字符串切片引用的动态数组。`Vec::new()` 创建空向量，`mut` 允许 `push` 修改它。`for` 逐个取出 `text.lines()` 给出的 `&str`，`if` 仅在 `contains` 返回 `true` 时执行块内的语句。
+
+| 浏览到的行 | 判断 | 此刻 `hits` 中的元素分别指向原文的哪里 |
+|---|---|---|
+| INFO ready | 假 | 空 |
+| ERROR 登录超时 | 真 | 第 2 行 |
+| WARN retry | 假 | 第 2 行 |
+| ERROR storage full | 真 | 第 2 行、第 4 行 |
+
+`main` 里的 `String` 拥有一整段连续的 UTF-8 字节。第一个命中从字节偏移 11 开始，长度为 18 字节，换行符不在其中。一个 `&str` 就能描述这段位置和长度。`hits.push(line)` 保存的是这一份描述，两个元素指向**同一份原文的不同区间**。向量扩容可能重新分配存放这些引用的空间，无须复制各行字符。即使两行内容相等，位置也可以不同。
+
+现在把标注放回来。`'text` 是一个生命周期参数，常见的 `'a` 只是换了个短名字。`fn find_loop<'text>` 声明名字，`&'text str` 把输入的借用与它关联，`Vec<&'text str>` 承诺结果中的每个引用在这段借用期间有效。调用者要继续使用结果，就要让原文在相应期间保持有效。标注不会让 `String` 多活一秒，也没有运行时计时器。
+
+为什么不能把标注都省去？普通函数每个省略的输入引用各有独立生命周期。若只有一份输入借用，省略的输出引用通常就跟它关联。这里有两份，编译器不能从签名选出一份，也不会根据函数体猜接口。下面的反例即使函数体完全没用到查询词，仍会遇到 E0106。
+
+```compile_fail,E0106
+fn first(text: &str, _query: &str) -> Option<&str> {
+    text.lines().next()
+}
+```
+
+给 `text` 和返回值标上 `'text` 就表达了所需关系。`query: &str` 的生命周期仍单独省略。`hits` 这个向量可以按值移出函数，因为它拥有自己的容器。若在原文销毁后再用其中的引用，则会触发库文档中的 E0597。回看 [01 的借用](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#borrow)，那里返回的三个数字都独立于输入。
+
+<a id="filter"></a>
+
+## 2　从控制流读到函数式组合
+
+`find_iter` 把“遍历、判断、保存”拆给三个标准库操作。读点号链时，先记下左边产生什么，再看右边需要什么。
+
+| 表达式 | 得到的值 | 此时检查了几行 |
+|---|---|---|
+| `text.lines()` | `std::str::Lines<'text>`，每项 `&'text str` | 0 |
+| `.filter(\|line\| line.contains(query))` | `Filter<Lines<'text>, P>`，这里用 `P` 代指闭包的具体类型 | 0 |
+| `.collect()` | `Vec<&'text str>`，由函数声明的返回类型推断 | 4 |
+
+`Iterator` 是标准库的 trait，可以把它理解为一组迭代器共同遵守的接口。这里的 `Self` 代表当前迭代器类型，`Self::Item` 是它规定的单个元素类型。`filter` 对谓词的要求是 `P: FnMut(&Self::Item) -> bool`。把 `Self::Item` 替换成 `&'text str`，就得到 `&&'text str`。外层借用只在检查这一个候选项时需要。谓词点头以后，`filter` 交出原来的项，所以向量里仍然是 `&str`。
+
+为什么要多借一层？`filter` 也能处理 `String` 这样按值交出的元素。若判断时就把元素送给闭包，判断完就不能再把同一项交给下游了。这里可以显式写成 `|line: &&str| (*line).contains(query)`。源码里方法调用会自动解引用。也可以用参数模式 `|&line|`，匹配掉外层引用并复制内部的共享引用。
+
+闭包有两条获得数据的途径。`line` 在竖线之间，每检查一项就由 `filter` 重新传入。`query` 写在闭包体里，来自外层函数的局部绑定。闭包可以捕获它，普通的嵌套 `fn` 没有这种隐式环境。这里闭包只读查询词，借用局部绑定就够了。`collect` 在函数返回前完成全部调用，因此借用不会逃出函数。
+
+<a id="lazy"></a>
+
+## 3　把消费点挪到调用者手里
+
+`find_lazy` 沿用同一条 `filter` 链，去掉 `collect`。现在把迭代器交给调用者，函数栈上的局部绑定已经离开作用域。试着把原来那个借用局部绑定的闭包原样返回，编译器会指出它可能活得比 `query` 这个形参更久。
+
+```compile_fail,E0373
+fn deferred<'t, 'q>(text: &'t str, query: &'q str)
+    -> impl Iterator<Item = &'t str> + use<'t, 'q>
+{
+    text.lines().filter(|line| line.contains(query))
+}
+```
+
+源码多了一个 `move`。可以把迭代器想成带有两份状态的值，第一份是还没走完的 `Lines`，第二份是含有查询词引用的闭包。`move` 令闭包按值捕获 `query`。这里的值是 `&str`，实现了 `Copy`，复制引用即可。持有字符的 `String` 仍在调用者那里。换成捕获拥有字符的 `String`，按值捕获就会转移所有权。
+
+**捕获方式和调用方式分开判断。** `move` 描述构造闭包时怎样取得环境。`Fn`、`FnMut`、`FnOnce` 描述调用时怎样使用环境。只读查询词的闭包能通过共享借用调用，满足 `Fn`，自然也能交给要求 `FnMut` 的 `filter`。若要顺便计数，下面的闭包每次都会修改环境，仍然符合 `FnMut`。
+
+```rust
+let text = "INFO ready\nERROR 登录超时\nWARN retry\nERROR storage full";
+let mut inspected = 0;
+let first = {
+    let mut hits = text.lines().filter(|line| {
+        inspected += 1;
+        line.contains("ERROR")
+    });
+    hits.next()
+}; // 迭代器离开作用域，闭包对 inspected 的可变借用也结束了。
+assert_eq!(first, Some("ERROR 登录超时"));
+assert_eq!(inspected, 2);
+```
+
+`next(&mut self)` 要更新进度，需要可变地借用迭代器。`Option` 用 `Some(行)` 或 `None` 表示这次取到了什么。若保留同一个迭代器并继续取值，过程如下。
+
+| 调用 | 本次检查 | 返回值 |
+|---|---|---|
+| 构造 `find_lazy` | 无 | 可继续搜索的迭代器 |
+| 第一次 `next()` | 第 1、2 行 | `Some("ERROR 登录超时")` |
+| 第二次 `next()` | 第 3、4 行 | `Some("ERROR storage full")` |
+| 第三次 `next()` | 已到末尾 | `None` |
+
+三种版本都用到了迭代器。`loop` 让 `for` 在函数内驱动它，`iter` 让 `collect` 在函数内驱动它，`lazy` 让调用者决定驱动多少次。若输出所有命中行，三者都要查完整份输入。前两种额外保存与命中数成比例的引用，最后一种只需保存遍历状态。命令行读入整份文件的成本三者相同。
+
+<a id="scope"></a>
+
+## 4　把 next 移过右花括号
+
+逐段读 `-> impl Iterator<Item = &'text str> + use<'text, 'query>`。
+
+- `impl Iterator` 由函数选择一种具体迭代器类型，调用者按迭代器接口使用它。这里隐藏了很难直接写出名字的闭包类型。
+- `Item = &'text str` 约束**已经取出的行**。这一行只指向原文。
+- `use<'text, 'query>` 列出隐藏类型可以捕获的泛型参数。这里的迭代器保存了两份借用。Rust 2024 在此处默认就允许捕获两者，显式写出便于和 `Item` 对照。这个 `use` 控制类型能提到哪些参数，闭包的 `move` 控制实际值如何进入闭包。
+
+在 [库的文档测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/lib.rs) 中，`text` 在外层创建，`query = String::from("ERROR")` 在内层创建。只移动一次调用的位置，就会改变跨过右花括号的值。
+
+| 内层块的尾表达式 | 带到外层的值 | 查询词释放后 |
+|---|---|---|
+| `find_iter(&text, &query)` | 向量 | 可以访问所有已找到的行 |
+| `find_lazy(&text, &query).next()` | `Option<&str>` | 可以访问刚取出的行 |
+| `find_lazy(&text, &query)` | 仍需查询词的迭代器 | 在外层调用 `next` 编译失败 |
+
+这里特意让查询词由局部 `String` 拥有。若直接传字符串字面量 `"ERROR"`，它的类型是 `&'static str`，字节在整个程序运行期间有效，局部变量退出时就观察不到相同的限制。
+
+两个输入都标 `'a`，返回 `impl Iterator<Item = &'a str> + 'a` 也能写出搜索。调用时可以选一段两份借用都有效的共同区间，原始对象不必同时销毁。`+ 'a` 要求返回类型满足这个存活约束。代价是 `Item` 也用了同一个 `'a`，于是连已经取出的行也受短查询词限制。下面这份实现本身合法，最后一行使用结果时却暴露了过强的限制。
+
+```compile_fail,E0597
+fn together<'a>(text: &'a str, query: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    text.lines().filter(move |line| line.contains(query))
+}
+let text = String::from("ERROR 登录超时");
+let first = {
+    let query = String::from("ERROR");
+    together(&text, &query).next()
+};
+assert_eq!(first, Some("ERROR 登录超时"));
+```
+
+<a id="cli"></a>
+
+## 5　三条路径共用一个出口
+
+回到 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/main.rs)。`args_os` 逐个交出 `OsString`。`skip(1)` 跳过程序名，每次 `next()` 得到 `Option<OsString>`。`let (Some(query), Some(path)) = … else { return Err(usage()); };` 同时检查两个位置。失败分支必须离开当前控制流，因此下文两个名字都已绑定。`to_str()` 从原参数借出文本，再次用 `let Some(query)` 让新名字遮蔽旧名字，原值仍然存活。
+
+若只在参数存在时做一件事，可写 `if let Some(name) = args.next() { … }`。这里还要为缺省值挑选模式，所以采用 `match`。`Some(name) if name == "loop"` 先匹配形状再检查守卫，条件不成立就继续尝试下一臂。`_` 兜住其余非法值。
+
+最后，每个分支都**先调用** `write_lines`，令整个 `match` 的结果统一为 `io::Result<()>`。如果先用 `match` 选出待写的对象，向量与筛选迭代器会是不同类型。`impl IntoIterator<Item = &'a str>` 在参数位置允许每次调用传入不同的具体类型。`for` 按值接收向量时逐个取走其中的引用，接收惰性迭代器时继续向前筛选。`writeln!` 失败时 `?` 退出写出函数，惰性版剩下的行也就不再检查。
+
+核对 [生命周期省略](https://doc.rust-lang.org/reference/lifetime-elision.html)、[闭包捕获与调用能力](https://doc.rust-lang.org/reference/types/closure.html)、[Iterator::filter](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.filter)、[精确捕获](https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing) 和 [Rust 2024 的默认规则](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html)。

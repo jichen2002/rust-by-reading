@@ -1,0 +1,8 @@
+[package]
+name = "minigrep"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# Cargo 会把 src/lib.rs 编译为库，把 src/main.rs 编译为同名命令。
+# 两者只依赖标准库，命令可以直接调用库中的搜索函数。

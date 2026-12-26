@@ -1,6 +1,9 @@
 # 这是虚拟工作区。根目录统一管理项目，具体的可执行程序由各成员提供。
 [workspace]
-members = ["projects/01-textstat"]
+members = [
+    "projects/01-textstat",
+    "projects/02-minigrep",
+]
 resolver = "3"
 
 # 由成员显式继承，保证不同项目采用同一套 Rust 语法规则。
