@@ -1,0 +1,2 @@
+/login 24
+/search 500

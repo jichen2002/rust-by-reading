@@ -1,0 +1,10 @@
+[package]
+name = "logmacro"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# macro_rules! 来自语言本身。标准库提供 Display 和 Write。
+[dependencies]
+# 字段值统一显示成字符串。把引号、换行等转义工作交给成熟的 JSON 编码器。
+serde_json = "1"

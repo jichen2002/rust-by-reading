@@ -13,6 +13,7 @@ members = [
     "projects/10-treefs",
     "projects/11-iterkit",
     "projects/12-middleware",
+    "projects/13-logmacro",
 ]
 resolver = "3"
 
