@@ -36,4 +36,4 @@ HIT 10.0.0.3
 
 哈希表与双端队列各自持有一份键，值只存一份。命中要扫描队列，适合教学和小容量场景。这里的容量按条目计数。`cargo test -p lru-cache --locked` 还用字节数组切片查询，并验证值类型可以完全不实现 `Clone`。
 
-[约束应该放在哪里](GUIDE.md#bounds) · [为什么能用 str 查询](GUIDE.md#borrow) · [命中之后还能借谁](GUIDE.md#fields)
+[容量解析先丢掉了什么](GUIDE.md#capacity) · [约束应该放在哪里](GUIDE.md#bounds) · [为什么能用 str 查询](GUIDE.md#borrow) · [命中之后还能借谁](GUIDE.md#fields)

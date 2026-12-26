@@ -2,6 +2,35 @@
 
 [入口](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/src/main.rs) 先从标准输入读入两条路由。`line` 是本轮拥有的 `String`，`split_whitespace` 交出的字段都借自它。下一轮读新的行时，旧的 `line` 就释放了。写入时用 `to_owned` 保存字符串，查询时却直接传 `key: &str`。为什么同一个缓存能接受两种写法？
 
+<a id="capacity"></a>
+
+### 入口里的三种失败为何共用一条提示？
+
+命令行参数先经过一个元组模式。`(Some(raw), None)` 要求恰好有一个容量参数，数量不符时直接报告用法。数量正确以后才看 `raw: OsString` 的内容。
+
+| 表达式 | 类型 | 不满足条件时 |
+|---|---|---|
+| `raw.to_str()` | `Option<&str>` | 参数不是合法 UTF-8 时得到 `None`，不再调用解析闭包 |
+| 闭包里的 `s.parse::<NonZeroUsize>()` | `Result<NonZeroUsize, ParseIntError>` | `"0"`、`"two"` 或过大的数各有具体错误 |
+| 对解析结果调用 `.ok()` | `Option<NonZeroUsize>` | 放弃具体错误，所有 `Err` 都变成 `None` |
+| `.and_then(…)` 的结果再调用 `.ok_or_else(…)?` | 成功时取出 `NonZeroUsize` | 给任意来源的 `None` 加上“容量必须是正整数”，从 `main` 提前返回 |
+
+`and_then` 直接采用闭包返回的 `Option`，不会多套一层。对照 [05 保留错误和跳过错误](https://github.com/jichen2002/rust-by-reading/blob/master/projects/05-slowlog/GUIDE.md#map)，这里丢掉的是失败的具体原因，失败本身仍会阻止启动。
+
+```rust
+use std::num::NonZeroUsize;
+
+let zero = "0".parse::<NonZeroUsize>();
+let word = "two".parse::<NonZeroUsize>();
+// 先借用错误比较分类，再消耗原来的 Result。
+assert_ne!(zero.as_ref().unwrap_err().kind(), word.as_ref().unwrap_err().kind());
+assert_eq!(zero.ok(), None);
+assert_eq!(word.ok(), None);
+assert_eq!("2".parse::<NonZeroUsize>().ok().map(NonZeroUsize::get), Some(2));
+```
+
+这里的 `Result::as_ref` 把 `&Result<T, E>` 转成 `Result<&T, &E>`，测试可先通过 `unwrap_err` 取错误引用，比较 `ParseIntError::kind` 返回的错误分类。随后 `ok` 按值消费原结果。成功那行的 `Option::map` 把非零整数交给 `get`，取出底层的 `usize`。命令行代码把非零类型保留到缓存内部，省去后续重复校验。
+
 <a id="bounds"></a>
 
 ### 1　同一个类型，方法可以有不同要求
@@ -39,7 +68,7 @@ assert_eq!(capacity(&large), 3);
 
 1. `K: Borrow<Q>` 变成 `String: Borrow<str>`。标准库为 `String` 提供了这种借法。调用 `borrow` 时只需给出指向同一段字节的切片。
 2. `Q: Hash + Eq` 使哈希表能直接用查询词算出散列并检查相等。`Borrow` 还要求拥有形式和借用形式的相等、散列等行为一致。例如忽略大小写的键若直接借成按大小写比较的 `str`，就可能到错误的位置找键。
-3. 普通泛型参数默认带有 `Sized`，要求其值的大小在编译时已知。`str` 的字节长度只能运行时知道，`?Sized` 放宽默认要求。有固定大小的 `&str` 可以按值传参。`?Sized` 也仍允许 `u32` 这类定长类型。
+3. 普通泛型参数默认带有 `Sized`，要求其值的大小在编译时已知。仅凭 `str` 这个类型无法确定字节长度，`?Sized` 放宽默认要求。有固定大小的 `&str` 可以按值传参。`?Sized` 也仍允许 `u32` 这类定长类型。
 
 若只需要把一个值看作另一种表示，`AsRef` 通常就够了。这里还要跨表示查哈希表，因此使用 `Borrow`。把查询写成同样使用标准库的独立例子，可以看到两次调用的 Q 不同。
 
@@ -78,6 +107,8 @@ assert_eq!(keys.next(), Some("cart"));
 缓存里用的是临时迭代器。取到下标后不再使用它，对队列的共享借用也就结束了。接着可以可变借用队列，调用 `remove` 按值取出键，`push_back` 再取走它。命中过程中只移动键，不调用 `clone`。两个 `expect` 对应库维护的内部条件，普通的未命中在进入队列逻辑前就返回了。
 
 从调用者看，`get(&mut self, key: &Q) -> Option<&V>` 的返回引用依照方法省略规则跟随接收者。可将借用关系读成 `get<'a, 'q>(&'a mut self, key: &'q Q) -> Option<&'a V>`，这里沿用原来的 Q 和约束。查询词可以先释放，但若后面还要用这个值，就不能在中途再次可变借用缓存。新一次写入可能正好淘汰它。
+
+[集成测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/09-lru-cache/tests/cache.rs) 中还有一个容易看漏的引用层次。`c.put("a", 1)` 让 `K` 成为 `&str`，`keys()` 产出的 `&K` 就是 `&&str`。这里在迭代器上调用 `copied()`，每次复制出一个 `&str`，保留原字符串。稍后 `collect` 才消费这条惰性管线，得到可与 `["b", "a"]` 比较的向量。
 
 ### 4　这套表示的代价
 

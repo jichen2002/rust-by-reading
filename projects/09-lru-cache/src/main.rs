@@ -10,10 +10,13 @@ fn invalid(message: &str) -> io::Error {
 
 fn main() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
+    // args_os 保留操作系统的原始参数。元组里先取容量，再检查末尾确实没有多余参数。
     let (Some(raw), None) = (args.next(), args.next()) else {
         return Err(invalid("用法：lru-cache <正整数容量>"));
     };
-    // NonZeroUsize 在解析时就排除零，后续代码无需处理“满了却没有队首”的情况。
+    // raw 是 OsString。to_str 借出 Option<&str>，and_then 只在 Some 时尝试解析。
+    // NonZeroUsize 排除零。Result::ok 把解析错误丢弃，和无法解码统一成 None。
+    // ok_or_else 在 None 时才构造 IO 错误，? 取出的 capacity 已经保证大于零。
     let capacity = raw
         .to_str()
         .and_then(|s| s.parse::<NonZeroUsize>().ok())
@@ -21,9 +24,12 @@ fn main() -> io::Result<()> {
     let mut cache = LruCache::<String, String>::new(capacity);
     let mut out = io::stdout().lock();
 
+    // BufRead::lines 逐行返回 io::Result<String>，enumerate 再配上从零开始的下标。
+    // 读取失败由 ? 原样向上传播。这里保留了 IO 错误，和前面主动合并容量错误的选择不同。
     for (index, line) in io::stdin().lock().lines().enumerate() {
         let line = line?;
         let mut fields = line.split_whitespace();
+        // 先连续取四次，分别是命令、键、可选值和用来发现多余字段的第四项。
         // 末尾的 None 要求没有多余字段。这里拿到的 key 和 value 都借自当前行。
         match (fields.next(), fields.next(), fields.next(), fields.next()) {
             (Some("PUT"), Some(key), Some(value), None) => {

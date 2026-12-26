@@ -24,7 +24,7 @@ impl<K, V> LruCache<K, V> {
         }
     }
 
-    /// 按淘汰顺序查看键。这次只读遍历不会影响下一次淘汰。
+    /// 按淘汰顺序查看键。返回的迭代器借用队列，每项是 &K。这次只读遍历不更新顺序。
     pub fn keys(&self) -> impl Iterator<Item = &K> {
         self.order.iter()
     }
@@ -34,6 +34,7 @@ impl<K, V> LruCache<K, V> {
 impl<K: Hash + Eq, V> LruCache<K, V> {
     /// 命中时把键移到队尾，借出值。未命中则返回 None，原有顺序不变。
     /// Q 可以是 str。返回的引用借自缓存，与查询参数的寿命无关。
+    /// `K: Borrow<Q>` 允许把持有的键借成 `&Q`，`?Sized` 允许 Q 的字节数在编译时未知。
     ///
     /// ```
     /// use lru_cache::LruCache;
@@ -53,11 +54,13 @@ impl<K: Hash + Eq, V> LruCache<K, V> {
         // ? 对 Option 也适用。查不到时直接返回 None，不扫描队列。
         let value = self.values.get(key)?;
         // 两个字段可以分别借用。value 仍指向表内，只有 order 需要修改。
+        // position 逐个把 &K 交给闭包。Borrow::borrow 给出 &Q，与查询键比较，首次相等就返回下标。
         let index = self
             .order
             .iter()
             .position(|k| k.borrow() == key)
             .expect("表中的键也在队列中");
+        // 此处不再使用迭代器，可以独占队列。remove 返回 Option<K>，取走键后再移到队尾。
         let owned = self.order.remove(index).expect("刚刚找到了这个下标");
         self.order.push_back(owned);
         Some(value)
@@ -82,6 +85,7 @@ impl<K: Hash + Eq, V> LruCache<K, V> {
         } else {
             None
         };
+        // 新键才会走到这里。队列取得克隆，原键和值一起进入哈希表。
         self.order.push_back(key.clone());
         self.values.insert(key, value);
         evicted
