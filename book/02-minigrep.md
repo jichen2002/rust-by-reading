@@ -8,6 +8,8 @@
 {{#include ../projects/02-minigrep/src/lib.rs}}
 ```
 
+{{#include links.md}}
+
 {{#include ../projects/02-minigrep/GUIDE.md}}
 
 ## [对照命令行入口 main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/main.rs)

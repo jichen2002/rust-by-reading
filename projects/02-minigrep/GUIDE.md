@@ -1,5 +1,7 @@
 ## 沿着一条 ERROR 读三遍
 
+**相关路线**　[借用与所有权][r-values] · [生命周期][r-lifetime] · [惰性迭代][r-iter] · [闭包捕获][r-closures] · [测试与边界][r-tests] · [符号与库速查][lookup]
+
 打开 [三个搜索函数](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/lib.rs)，先看它们的返回类型。输入是同一份四行日志，命中第 2、4 行。现在只关心一个问题，**想把第 2 行交给调用者，必须把第 4 行也找出来吗？**
 
 <a id="borrow"></a><a id="p02-borrow"></a>
@@ -27,7 +29,9 @@ fn first(text: &str, _query: &str) -> Option<&str> {
 }
 ```
 
-给 `text` 和返回值标上 `'text` 就表达了所需关系。`query: &str` 的生命周期仍单独省略。`hits` 这个向量可以按值移出函数，因为它拥有自己的容器。若在原文销毁后再用其中的引用，则会触发库文档中的 E0597。回看 [01 的借用](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#borrow)，那里返回的三个数字都独立于输入。
+给 `text` 和返回值标上 `'text` 就表达了所需关系。`query: &str` 的生命周期仍单独省略。`hits` 这个向量可以按值移出函数，因为它拥有自己的容器。若在原文销毁后再用其中的引用，则会触发库文档中的 E0597。回看 [01 的借用][p01-borrow]，那里返回的三个数字都独立于输入。
+
+**接着读**　[04 · 下次清空缓冲区前怎样保存一行][p04-buffer] · [06 · 共享查询词，匹配行随报告返回][p06-tasks]
 
 <a id="last-use"></a>
 
@@ -41,6 +45,10 @@ fn first(text: &str, _query: &str) -> Option<&str> {
 | 先 `drop(text)`，再读 `hits.len()` | 即使只问长度，仍需使用这个含借用的向量。移走 `text` 时会报 E0505 |
 
 `hits` 的名字在两个版本中都一直可见到块尾。编译器根据控制流判断这次借用需要有效到哪里，这叫**非词法生命周期**（NLL）。在第一种顺序下，向量本身仍在块尾析构，它释放保存引用的空间，不需要再读取原文。若先取出一个行切片，后面还要用它，借用就必须覆盖那次使用。也不要把借用结束理解为所有局部变量都会在最后一次使用后立即析构。
+
+**借用何时结束**　[07 · 读完请求后怎样重新借用同一条连接][p07-local-io] · [11 · 按值遍历数组后何时还能用它][p11-array-copy] · [19 · 字段借用结束后才能清空槽位][p19-slot]
+
+**值由谁保管**　[08 · 让日志目录活过三次服务启动][p08-restart-test] · [15 · 借用结束后，谁还负责数组里的值][p15-invariant] · [16 · 对象被取走后，池为什么还要活着][p16-lifetime]
 
 <a id="filter"></a>
 
@@ -60,6 +68,8 @@ fn first(text: &str, _query: &str) -> Option<&str> {
 
 闭包有两条获得数据的途径。`line` 在竖线之间，每检查一项就由 `filter` 重新传入。`query` 写在闭包体里，来自外层函数的局部绑定。闭包可以捕获它，普通的嵌套 `fn` 没有这种隐式环境。这里闭包只读查询词，借用局部绑定就够了。`collect` 在函数返回前完成全部调用，因此借用不会逃出函数。
 
+**接着读**　[05 · 没有参数的闭包怎样读到 `self`][p05-capture-self] · [05 · 筛选路由，按耗时取最大值][p05-query]
+
 <a id="lazy"></a><a id="p02-lazy"></a>
 
 ## 3　把消费点挪到调用者手里
@@ -75,6 +85,8 @@ fn deferred<'t, 'q>(text: &'t str, query: &'q str)
 ```
 
 源码多了一个 `move`。可以把迭代器想成带有两份状态的值，第一份是还没走完的 `Lines`，第二份是含有查询词引用的闭包。`move` 令闭包按值捕获 `query`。这里的值是 `&str`，实现了 `Copy`，复制引用即可。持有字符的 `String` 仍在调用者那里。换成捕获拥有字符的 `String`，按值捕获就会转移所有权。
+
+**接着读**　[11 · `take` 在读到坏行前停止][p11-lazy]
 
 <a id="fn-traits"></a>
 
@@ -104,6 +116,10 @@ assert_eq!(inspected, 2);
 | 第三次 `next()` | 已到末尾 | `None` |
 
 三种版本都用到了迭代器。`loop` 让 `for` 在函数内驱动它，`iter` 让 `collect` 在函数内驱动它，`lazy` 让调用者决定驱动多少次。若输出所有命中行，三者都要查完整份输入。前两种额外保存与命中数成比例的引用，最后一种只需保存遍历状态。命令行读入整份文件的成本三者相同。
+
+**回看**　[01 · 调用 `count` 后原文为什么仍可用][p01-iter]
+
+**接着读**　[04 · 遍历窗口时借用、修改或取走元素][p04-iter] · [06 · 按值捕获也可能实现 `Fn`][p06-capture]
 
 <a id="scope"></a>
 
@@ -139,9 +155,13 @@ let first = {
 assert_eq!(first, Some("ERROR 登录超时"));
 ```
 
+**接着读**　[06 · 区分拥有字符串和持有短借用][p06-static]
+
 <a id="cli"></a><a id="p02-cli"></a>
 
 ## 5　三条路径共用一个出口
+
+Cargo 把同一包里的 `src/lib.rs` 和 `src/main.rs` 分别编译成库 crate 和二进制 crate。命令通过库名 `minigrep` 使用公开的搜索函数，因此库里的函数要写 `pub` 才能从这里调用。
 
 回到 [main.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/src/main.rs)。`args_os` 逐个交出 `OsString`。`skip(1)` 跳过程序名，每次 `next()` 得到 `Option<OsString>`。`let (Some(query), Some(path)) = … else { return Err(usage()); };` 同时检查两个位置。失败分支必须离开当前控制流，因此下文两个名字都已绑定。`to_str()` 从原参数借出文本，再次用 `let Some(query)` 让新名字遮蔽旧名字，原值仍然存活。
 
@@ -149,13 +169,46 @@ assert_eq!(first, Some("ERROR 登录超时"));
 
 最后，每个分支都**先调用** `write_lines`，令整个 `match` 的结果统一为 `io::Result<()>`。如果先用 `match` 选出待写的对象，向量与筛选迭代器会是不同类型。`impl IntoIterator<Item = &'a str>` 在参数位置允许每次调用传入不同的具体类型。`for` 按值接收向量时逐个取走其中的引用，接收惰性迭代器时继续向前筛选。`writeln!` 失败时 `?` 退出写出函数，惰性版剩下的行也就不再检查。
 
-读 `write_lines` 时，把 `IntoIterator` 和 `Iterator` 分开。前者负责用 `into_iter(self)` 交出一个迭代器，后者提供 `next(&mut self)`。`Vec<&str>` 可以交出按值遍历的迭代器。惰性版已经是迭代器，标准库允许它直接交出自己。两条路都满足 `Item = &'a str`。若传 `&hits`，每项就成了 `&&str`，不再符合这个约束。可对照 [04 的三种遍历](https://github.com/jichen2002/rust-by-reading/blob/master/projects/04-tail/GUIDE.md#iter)。
+读 `write_lines` 时，把 `IntoIterator` 和 `Iterator` 分开。前者负责用 `into_iter(self)` 交出一个迭代器，后者提供 `next(&mut self)`。`Vec<&str>` 可以交出按值遍历的迭代器。惰性版已经是迭代器，标准库允许它直接交出自己。两条路都满足 `Item = &'a str`。若传 `&hits`，每项就成了 `&&str`，不再符合这个约束。可对照 [04 的三种遍历][p04-iter]。
+
+**接着读**　[03 · 同一输入怎样分别核对错误变体和退出状态][p03-cli-result] · [05 · 用模块树理解 `pub(super)` 的范围][p05-modules] · [08 · 先匹配形状，再判断附加条件][p08-match-guard] · [12 · 借用命令行参数，选择静态或动态分发][p12-dispatch]
 
 <a id="tests"></a>
 
 ### 两个测试文件分别能看出什么？
 
-- [cli.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/tests/cli.rs) 延续 [01 的进程测试](https://github.com/jichen2002/rust-by-reading/blob/master/projects/01-textstat/GUIDE.md#process-test)。这次程序需要文件路径，所以用 `Sample(PathBuf)` 持有新建文件的路径。`File::create_new` 遇到已有文件会失败。构造成功后，由 `Drop` 在样本销毁时尝试删除文件，`file` 这个局部文件句柄则在 `new` 返回时已经关闭。
+- [cli.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/tests/cli.rs) 延续 [01 的进程测试][p01-process-test]。这次程序需要文件路径，所以用 `Sample(PathBuf)` 持有新建文件的路径。`File::create_new` 遇到已有文件会失败。构造成功后，由 `Drop` 在样本销毁时尝试删除文件，`file` 这个局部文件句柄则在 `new` 返回时已经关闭。
 - [borrows.rs](https://github.com/jichen2002/rust-by-reading/blob/master/projects/02-minigrep/tests/borrows.rs) 直接调用库。对 `"命中\n跳过\n命中"`，两条结果即使都取自第一行，进程输出也一模一样。`assert_eq!` 检查文本，`std::ptr::eq` 再核对地址和切片长度，才能确认第二条确实来自末行。这里原文与切片仍同时有效，无须对裸指针做解引用。
 
+**接着读**　[05 · 模块内测试能直接构造哪些输入][p05-testing]
+
 核对 [借用的最后使用点](https://doc.rust-lang.org/book/ch04-02-references-and-borrowing.html)、[生命周期省略](https://doc.rust-lang.org/reference/lifetime-elision.html)、[闭包捕获与调用能力](https://doc.rust-lang.org/reference/types/closure.html)、[Iterator::filter](https://doc.rust-lang.org/std/iter/trait.Iterator.html#method.filter)、[精确捕获](https://doc.rust-lang.org/reference/types/impl-trait.html#precise-capturing) 和 [Rust 2024 的默认规则](https://doc.rust-lang.org/edition-guide/rust-2024/rpit-lifetime-capture.html)。
+
+[lookup]: ../../READING.md#lookup
+[p01-borrow]: ../01-textstat/GUIDE.md#borrow
+[p01-iter]: ../01-textstat/GUIDE.md#iter
+[p01-process-test]: ../01-textstat/GUIDE.md#process-test
+[p03-cli-result]: ../03-spanfmt/GUIDE.md#cli-result
+[p04-buffer]: ../04-tail/GUIDE.md#buffer
+[p04-iter]: ../04-tail/GUIDE.md#iter
+[p05-capture-self]: ../05-slowlog/GUIDE.md#capture-self
+[p05-modules]: ../05-slowlog/GUIDE.md#modules
+[p05-query]: ../05-slowlog/GUIDE.md#query
+[p05-testing]: ../05-slowlog/GUIDE.md#testing
+[p06-capture]: ../06-pargrep/GUIDE.md#capture
+[p06-static]: ../06-pargrep/GUIDE.md#static
+[p06-tasks]: ../06-pargrep/GUIDE.md#tasks
+[p07-local-io]: ../07-httpcheck/GUIDE.md#local-io
+[p08-match-guard]: ../08-kvserve/GUIDE.md#match-guard
+[p08-restart-test]: ../08-kvserve/GUIDE.md#restart-test
+[p11-array-copy]: ../11-iterkit/GUIDE.md#array-copy
+[p11-lazy]: ../11-iterkit/GUIDE.md#lazy
+[p12-dispatch]: ../12-middleware/GUIDE.md#dispatch
+[p15-invariant]: ../15-mini-vec/GUIDE.md#invariant
+[p16-lifetime]: ../16-object-pool/GUIDE.md#lifetime
+[p19-slot]: ../19-mini-executor/GUIDE.md#slot
+[r-closures]: ../../READING.md#r-closures
+[r-iter]: ../../READING.md#r-iter
+[r-lifetime]: ../../READING.md#r-lifetime
+[r-tests]: ../../READING.md#r-tests
+[r-values]: ../../READING.md#r-values
